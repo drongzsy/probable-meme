@@ -1,6 +1,7 @@
 """配置下发模块Schema"""
 from pydantic import BaseModel
 from typing import Optional, List
+from datetime import datetime
 
 
 class DeployRequest(BaseModel):
@@ -46,7 +47,7 @@ class ConfigVersionResponse(BaseModel):
     version_number: int
     config_snapshot: str
     change_description: Optional[str]
-    created_at: str
+    created_at: datetime
 
     class Config:
         from_attributes = True

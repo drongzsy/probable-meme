@@ -98,3 +98,26 @@ async def get_topology(topology_id: int, db: AsyncSession = Depends(get_async_se
 @router.get("/topologies/{topology_id}/links", response_model=list[TopologyLinkResponse])
 async def get_topology_links(topology_id: int, db: AsyncSession = Depends(get_async_session), current_user: dict = Depends(get_current_user)):
     return await TopologyService.get_links(db, topology_id)
+
+
+@router.post("/topologies/{topology_id}/links")
+async def create_topology_link(topology_id: int, data: dict, db: AsyncSession = Depends(get_async_session), current_user: dict = Depends(get_current_user)):
+    """创建拓扑链路"""
+    try:
+        link = await TopologyService.add_link(
+            db, topology_id,
+            data["source_device_id"], data["source_interface"],
+            data["target_device_id"], data["target_interface"],
+            data.get("discovery_source", "manual")
+        )
+        return {
+            "id": link.id,
+            "source_device_id": link.source_device_id,
+            "source_interface": link.source_interface,
+            "target_device_id": link.target_device_id,
+            "target_interface": link.target_interface,
+            "link_type": link.link_type,
+            "status": link.status
+        }
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=str(e))

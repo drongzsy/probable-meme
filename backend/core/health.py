@@ -16,10 +16,13 @@ async def get_health_status() -> dict:
 
     # MySQL检查
     try:
-        from core.database import async_session_factory
+        from core.database import get_session_factory
         from sqlalchemy import text
+        session_factory = get_session_factory()
+        if session_factory is None:
+            raise RuntimeError("数据库未初始化")
         start = time.monotonic()
-        async with async_session_factory() as db:
+        async with session_factory() as db:
             await db.execute(text("SELECT 1"))
         latency = round((time.monotonic() - start) * 1000, 1)
         components["mysql"] = {"status": "healthy", "latency_ms": latency}

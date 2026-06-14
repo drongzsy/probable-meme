@@ -27,24 +27,50 @@ class SSHProxySession:
     async def start(self):
         """启动SSH代理会话"""
         try:
+            logger.info("webssh_connecting", device_ip=self.device_ip, username=self.username)
+            
             self._ssh_client = paramiko.SSHClient()
             self._ssh_client.set_missing_host_key_policy(paramiko.AutoAddPolicy())
             settings = get_settings()
             loop = asyncio.get_event_loop()
+            
+            # SSH连接
             await loop.run_in_executor(None, lambda: self._ssh_client.connect(
                 hostname=self.device_ip, port=self.ssh_port,
                 username=self.username, password=self.password,
                 timeout=settings.ssh_connect_timeout,
                 allow_agent=False, look_for_keys=False
             ))
+            logger.info("webssh_ssh_connected", device_ip=self.device_ip)
+            
+            # 创建交互式终端
             self._channel = self._ssh_client.invoke_shell(term="xterm-256color", width=120, height=40)
             self._channel.setblocking(0)
             self._running = True
+            
+            # 发送连接成功消息
+            await self.websocket.send_text(json.dumps({
+                "type": "connected",
+                "message": f"已连接到 {self.device_ip}"
+            }))
+            
             logger.info("webssh_session_started", device_ip=self.device_ip)
+            
+            # 启动双向数据转发
             await asyncio.gather(self._ws_to_ssh(), self._ssh_to_ws())
+            
+        except paramiko.AuthenticationException as e:
+            error_msg = f"SSH认证失败: {e}"
+            logger.error("webssh_auth_failed", device_ip=self.device_ip, error=str(e))
+            await self.websocket.send_text(json.dumps({"type": "error", "message": error_msg}))
+        except paramiko.SSHException as e:
+            error_msg = f"SSH连接错误: {e}"
+            logger.error("webssh_ssh_error", device_ip=self.device_ip, error=str(e))
+            await self.websocket.send_text(json.dumps({"type": "error", "message": error_msg}))
         except Exception as e:
-            logger.error("webssh_start_failed", error=str(e))
-            await self.websocket.send_text(json.dumps({"type": "error", "message": f"SSH连接失败: {e}"}))
+            error_msg = f"连接失败: {e}"
+            logger.error("webssh_start_failed", device_ip=self.device_ip, error=str(e))
+            await self.websocket.send_text(json.dumps({"type": "error", "message": error_msg}))
         finally:
             await self.stop()
 
@@ -63,6 +89,9 @@ class SSHProxySession:
                     if self._channel:
                         self._channel.resize_pty(width=msg.get("cols", 120), height=msg.get("rows", 40))
         except WebSocketDisconnect:
+            self._running = False
+        except Exception as e:
+            logger.error("ws_to_ssh_error", error=str(e))
             self._running = False
 
     async def _ssh_to_ws(self):
@@ -87,6 +116,7 @@ class SSHProxySession:
             self._running = False
 
     async def stop(self):
+        """停止会话"""
         self._running = False
         if self._channel:
             self._channel.close()
@@ -94,3 +124,4 @@ class SSHProxySession:
             self._ssh_client.close()
         if self.session_logger:
             self.session_logger.close()
+        logger.info("webssh_session_stopped", device_ip=self.device_ip)

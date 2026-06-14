@@ -1,9 +1,11 @@
 <template>
   <div>
-    <div style="margin-bottom: 16px">
+    <div style="margin-bottom: 16px; display: flex; gap: 16px; align-items: center">
       <el-button type="primary" @click="loadTopology">刷新拓扑</el-button>
+      <el-tag type="info">设备: {{ nodes.length }}</el-tag>
+      <el-tag type="success">链路: {{ edges.length }}</el-tag>
     </div>
-    <div ref="graphContainer" style="width: 100%; height: calc(100vh - 200px); border: 1px solid #eee; border-radius: 8px"></div>
+    <div ref="graphContainer" style="width: 100%; height: calc(100vh - 200px); border: 1px solid #eee; border-radius: 8px; background: #fafafa"></div>
     <div v-if="!nodes.length" style="text-align: center; padding: 40px; color: #999">
       暂无拓扑数据，请先添加设备
     </div>
@@ -12,31 +14,62 @@
 
 <script setup lang="ts">
 import { ref, onMounted, nextTick } from 'vue'
-import { getDevices } from '../../api/device'
+import { getDevices, getTopologies, getTopologyLinks } from '../../api/device'
 
 const graphContainer = ref<HTMLElement>()
 const nodes = ref<any[]>([])
 const edges = ref<any[]>([])
 
+// 设备ID到索引的映射
+const deviceIdToIndex = ref<Record<string, number>>({})
+
 const loadTopology = async () => {
   try {
-    const devices: any = await getDevices()
-    nodes.value = devices.map((d: any) => ({
-      id: String(d.id),
-      label: d.hostname,
-      status: d.status,
-      type: d.device_type,
-      model: d.model || ''
+    // 获取拓扑列表
+    const topologies: any = await getTopologies()
+    if (!topologies.length) return
+
+    // 获取第一个拓扑的设备和链路
+    const topologyId = topologies[0].id
+    const [devices, links] = await Promise.all([
+      getDevices({ topology_id: topologyId }),
+      getTopologyLinks(topologyId)
+    ])
+
+    // 构建设备节点
+    nodes.value = devices.map((d: any, i: number) => {
+      deviceIdToIndex.value[d.id] = i
+      return {
+        id: d.id,
+        label: d.hostname,
+        status: d.status,
+        type: d.device_type,
+        model: d.model || '',
+        mgmt_ip: d.mgmt_ip,
+        network_role: d.network_role
+      }
+    })
+
+    // 构建链路边
+    edges.value = links.map((l: any) => ({
+      source: l.source_device_id,
+      target: l.target_device_id,
+      source_interface: l.source_interface,
+      target_interface: l.target_interface,
+      status: l.status,
+      bandwidth: l.bandwidth
     }))
+
     await nextTick()
     renderGraph()
-  } catch {}
+  } catch (e) {
+    console.error('加载拓扑失败:', e)
+  }
 }
 
 const renderGraph = () => {
   if (!graphContainer.value || !nodes.value.length) return
 
-  // 简单SVG渲染（后续替换为AntV G6）
   const container = graphContainer.value
   container.innerHTML = ''
 
@@ -45,38 +78,178 @@ const renderGraph = () => {
   svg.setAttribute('height', '100%')
   svg.style.background = '#fafafa'
 
-  const colors: Record<string, string> = { online: '#52c41a', offline: '#d9d9d9', maintenance: '#faad14', unknown: '#d9d9d9' }
+  const colors: Record<string, string> = {
+    online: '#52c41a',
+    offline: '#d9d9d9',
+    maintenance: '#faad14',
+    unknown: '#d9d9d9'
+  }
 
-  nodes.value.forEach((node, i) => {
-    const x = 100 + (i % 5) * 180
-    const y = 100 + Math.floor(i / 5) * 150
+  const roleColors: Record<string, string> = {
+    core: '#ff4d4f',
+    distribution: '#fa8c16',
+    access: '#1890ff',
+    edge: '#722ed1'
+  }
+
+  // 计算节点位置（分层布局）
+  const width = container.clientWidth || 1200
+  const height = container.clientHeight || 600
+  const nodePositions: Record<number, { x: number; y: number }> = {}
+
+  // 按角色分层
+  const layers: Record<string, any[]> = {
+    core: [],
+    distribution: [],
+    edge: [],
+    access: []
+  }
+
+  nodes.value.forEach(node => {
+    const role = node.network_role || 'access'
+    if (layers[role]) layers[role].push(node)
+    else layers.access.push(node)
+  })
+
+  // 计算每层的Y坐标
+  const layerY: Record<string, number> = {
+    core: height * 0.15,
+    distribution: height * 0.4,
+    edge: height * 0.65,
+    access: height * 0.85
+  }
+
+  // 计算节点X坐标
+  Object.entries(layers).forEach(([role, layerNodes]) => {
+    const y = layerY[role]
+    const spacing = width / (layerNodes.length + 1)
+    layerNodes.forEach((node: any, i: number) => {
+      const x = spacing * (i + 1)
+      nodePositions[node.id] = { x, y }
+    })
+  })
+
+  // 绘制链路（先画线，再画节点）
+  edges.value.forEach(edge => {
+    const sourcePos = nodePositions[edge.source]
+    const targetPos = nodePositions[edge.target]
+    if (!sourcePos || !targetPos) return
+
+    const line = document.createElementNS('http://www.w3.org/2000/svg', 'line')
+    line.setAttribute('x1', String(sourcePos.x))
+    line.setAttribute('y1', String(sourcePos.y))
+    line.setAttribute('x2', String(targetPos.x))
+    line.setAttribute('y2', String(targetPos.y))
+    line.setAttribute('stroke', edge.status === 'up' ? '#52c41a' : '#d9d9d9')
+    line.setAttribute('stroke-width', '2')
+    if (edge.status !== 'up') {
+      line.setAttribute('stroke-dasharray', '5,5')
+    }
+    svg.appendChild(line)
+
+    // 链路标签
+    const midX = (sourcePos.x + targetPos.x) / 2
+    const midY = (sourcePos.y + targetPos.y) / 2
+    const label = document.createElementNS('http://www.w3.org/2000/svg', 'text')
+    label.setAttribute('x', String(midX))
+    label.setAttribute('y', String(midY - 8))
+    label.setAttribute('text-anchor', 'middle')
+    label.setAttribute('font-size', '9')
+    label.setAttribute('fill', '#999')
+    label.textContent = edge.bandwidth || ''
+    svg.appendChild(label)
+  })
+
+  // 绘制节点
+  nodes.value.forEach(node => {
+    const pos = nodePositions[node.id]
+    if (!pos) return
 
     const g = document.createElementNS('http://www.w3.org/2000/svg', 'g')
 
+    // 节点背景
     const rect = document.createElementNS('http://www.w3.org/2000/svg', 'rect')
-    rect.setAttribute('x', String(x - 60))
-    rect.setAttribute('y', String(y - 30))
-    rect.setAttribute('width', '120')
-    rect.setAttribute('height', '60')
+    rect.setAttribute('x', String(pos.x - 55))
+    rect.setAttribute('y', String(pos.y - 25))
+    rect.setAttribute('width', '110')
+    rect.setAttribute('height', '50')
     rect.setAttribute('rx', '8')
     rect.setAttribute('fill', colors[node.status] || '#d9d9d9')
-    rect.setAttribute('stroke', '#333')
-    rect.setAttribute('stroke-width', '1')
+    rect.setAttribute('stroke', roleColors[node.network_role] || '#333')
+    rect.setAttribute('stroke-width', '2')
     g.appendChild(rect)
 
+    // 设备名称
     const text = document.createElementNS('http://www.w3.org/2000/svg', 'text')
-    text.setAttribute('x', String(x))
-    text.setAttribute('y', String(y))
+    text.setAttribute('x', String(pos.x))
+    text.setAttribute('y', String(pos.y - 5))
     text.setAttribute('text-anchor', 'middle')
     text.setAttribute('dominant-baseline', 'middle')
     text.setAttribute('font-size', '12')
+    text.setAttribute('font-weight', 'bold')
     text.setAttribute('fill', '#333')
     text.textContent = node.label
     g.appendChild(text)
 
+    // IP地址
+    const ipText = document.createElementNS('http://www.w3.org/2000/svg', 'text')
+    ipText.setAttribute('x', String(pos.x))
+    ipText.setAttribute('y', String(pos.y + 12))
+    ipText.setAttribute('text-anchor', 'middle')
+    ipText.setAttribute('font-size', '9')
+    ipText.setAttribute('fill', '#666')
+    ipText.textContent = node.mgmt_ip
+    g.appendChild(ipText)
+
     svg.appendChild(g)
   })
 
+  // 图例
+  const legend = document.createElementNS('http://www.w3.org/2000/svg', 'g')
+  legend.setAttribute('transform', 'translate(20, 20)')
+
+  const legendBg = document.createElementNS('http://www.w3.org/2000/svg', 'rect')
+  legendBg.setAttribute('width', '180')
+  legendBg.setAttribute('height', '120')
+  legendBg.setAttribute('fill', 'white')
+  legendBg.setAttribute('stroke', '#eee')
+  legendBg.setAttribute('rx', '4')
+  legend.appendChild(legendBg)
+
+  const legendTitle = document.createElementNS('http://www.w3.org/2000/svg', 'text')
+  legendTitle.setAttribute('x', '10')
+  legendTitle.setAttribute('y', '20')
+  legendTitle.setAttribute('font-size', '12')
+  legendTitle.setAttribute('font-weight', 'bold')
+  legendTitle.textContent = '图例'
+  legend.appendChild(legendTitle)
+
+  const legendItems = [
+    { color: '#ff4d4f', label: '核心层' },
+    { color: '#fa8c16', label: '汇聚层' },
+    { color: '#722ed1', label: '边缘层' },
+    { color: '#1890ff', label: '接入层' }
+  ]
+
+  legendItems.forEach((item, i) => {
+    const rect = document.createElementNS('http://www.w3.org/2000/svg', 'rect')
+    rect.setAttribute('x', '10')
+    rect.setAttribute('y', String(35 + i * 20))
+    rect.setAttribute('width', '12')
+    rect.setAttribute('height', '12')
+    rect.setAttribute('fill', item.color)
+    rect.setAttribute('rx', '2')
+    legend.appendChild(rect)
+
+    const text = document.createElementNS('http://www.w3.org/2000/svg', 'text')
+    text.setAttribute('x', '28')
+    text.setAttribute('y', String(45 + i * 20))
+    text.setAttribute('font-size', '11')
+    text.textContent = item.label
+    legend.appendChild(text)
+  })
+
+  svg.appendChild(legend)
   container.appendChild(svg)
 }
 

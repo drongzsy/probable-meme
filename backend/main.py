@@ -3,7 +3,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from core.config import get_settings
-from core.database import init_db, close_db
+from core.database import init_db, close_db, get_engine, get_session_factory
 from core.exceptions import register_exception_handlers
 from core.logger import setup_logging
 
@@ -11,7 +11,7 @@ from core.logger import setup_logging
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     setup_logging()
-    await init_db()
+    engine, session_factory = await init_db()
     yield
     await close_db()
 

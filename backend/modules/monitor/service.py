@@ -1,5 +1,6 @@
-"""监控模块服务"""
+"""监控模块服务 - SSH采集"""
 import asyncio
+import re
 from datetime import datetime
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -12,7 +13,6 @@ from modules.device.service import DeviceService
 
 logger = get_logger("monitor")
 
-# 告警阈值
 THRESHOLDS = {
     "cpu_usage": {"warning": 70, "minor": 80, "major": 90, "critical": 95},
     "memory_usage": {"warning": 75, "minor": 85, "major": 92, "critical": 97},
@@ -20,8 +20,6 @@ THRESHOLDS = {
 
 
 class MetricCollector:
-    """监控指标采集器"""
-
     def __init__(self, db: AsyncSession):
         self.db = db
         self.settings = get_settings()
@@ -29,8 +27,6 @@ class MetricCollector:
         self._semaphore = asyncio.Semaphore(self.settings.monitor_batch_size)
 
     async def collect_all_devices(self, topology_id: int) -> dict:
-        """采集拓扑下所有在线设备的指标"""
-        from modules.device.models import DeviceStatus
         devices = await DeviceService.get_devices_by_topology(self.db, topology_id, status=DeviceStatus.ONLINE)
         results = {"success": 0, "failed": 0, "skipped": 0, "errors": []}
 
@@ -52,83 +48,163 @@ class MetricCollector:
             if i + batch_size < len(devices):
                 await asyncio.sleep(self.settings.monitor_batch_interval)
 
+        # 一次性提交所有数据
+        try:
+            await self.db.commit()
+        except Exception as e:
+            logger.warning("commit_warning", error=str(e))
+
         logger.info("metric_collection_complete", topology_id=topology_id, **results)
         return results
 
     async def _collect_single_device(self, device: Device) -> bool:
-        """采集单台设备"""
         async with self._semaphore:
             try:
-                # SNMP采集
-                snmp_metrics = await asyncio.wait_for(
-                    self._collect_via_snmp(device), timeout=self.settings.monitor_device_timeout
-                )
-                # SSH采集
-                await asyncio.sleep(0.5)
-                ssh_metrics = await asyncio.wait_for(
+                metrics = await asyncio.wait_for(
                     self._collect_via_ssh(device), timeout=self.settings.monitor_device_timeout
                 )
-                # 保存
-                all_metrics = {**snmp_metrics, **ssh_metrics}
-                await self._save_metrics(device, all_metrics)
+                await self._save_metrics(device, metrics)
                 return True
             except asyncio.TimeoutError:
                 logger.warning("collect_timeout", device=device.hostname)
                 return False
             except Exception as e:
                 logger.error("collect_failed", device=device.hostname, error=str(e))
-                raise
-
-    async def _collect_via_snmp(self, device: Device) -> dict:
-        """SNMP采集"""
-        from engines.snmp_exec import SNMPExecutor
-        executor = SNMPExecutor(host=device.mgmt_ip, community="public", timeout=self.settings.monitor_device_timeout)
-        metrics = {}
-        try:
-            cpu = await executor.get("1.3.6.1.4.1.2011.5.25.31.1.1.1.1.5.0")
-            if cpu is not None:
-                metrics["cpu_usage"] = {"value": float(cpu), "unit": "%"}
-            mem_used = await executor.get("1.3.6.1.4.1.2011.5.25.31.1.1.1.1.7.0")
-            mem_total = await executor.get("1.3.6.1.4.1.2011.5.25.31.1.1.1.1.4.0")
-            if mem_used and mem_total and float(mem_total) > 0:
-                metrics["memory_usage"] = {"value": round(float(mem_used) / float(mem_total) * 100, 2), "unit": "%"}
-        finally:
-            await executor.close()
-        return metrics
+                return False
 
     async def _collect_via_ssh(self, device: Device) -> dict:
-        """SSH采集"""
         from engines.netmiko_exec import NetmikoExecutor
         credentials = await DeviceService.get_device_credentials(device)
-        executor = NetmikoExecutor(host=device.mgmt_ip, username=credentials["username"], password=credentials["password"], timeout=self.settings.ssh_connect_timeout)
+        executor = NetmikoExecutor(
+            host=device.mgmt_ip, username=credentials["username"],
+            password=credentials["password"], timeout=self.settings.ssh_connect_timeout
+        )
+
         metrics = {}
         try:
             await executor.connect()
+
+            cpu_output = await executor.send_command("display cpu-usage")
+            cpu_value = self._parse_cpu(cpu_output)
+            if cpu_value is not None:
+                metrics["cpu_usage"] = {"value": cpu_value, "unit": "%"}
+
+            mem_output = await executor.send_command("display memory-usage")
+            mem_value = self._parse_memory(mem_output)
+            if mem_value is not None:
+                metrics["memory_usage"] = {"value": mem_value, "unit": "%"}
+
+            intf_output = await executor.send_command("display interface brief")
+            intf_stats = self._parse_interfaces(intf_output)
+            metrics.update(intf_stats)
+
             ospf_output = await executor.send_command("display ospf peer brief")
-            count = sum(1 for line in ospf_output.strip().splitlines() if "Full" in line or "2-Way" in line)
-            metrics["ospf_neighbor_count"] = {"value": count, "unit": "count"}
+            ospf_count = self._parse_ospf_neighbors(ospf_output)
+            metrics["ospf_neighbor_count"] = {"value": ospf_count, "unit": "count"}
+
         finally:
             await executor.disconnect()
+
         return metrics
 
     async def _save_metrics(self, device: Device, metrics: dict):
-        """保存指标"""
         now = datetime.utcnow()
-        records = []
         for metric_type, data in metrics.items():
-            record = MetricRecord(device_id=device.id, metric_type=metric_type, metric_name=data.get("name", ""), value=data["value"], unit=data.get("unit", ""), collected_at=now)
-            records.append(record)
-        if records:
-            self.db.add_all(records)
-            await self.db.commit()
-            # 评估告警
-            for metric_type, data in metrics.items():
-                await AlarmService.evaluate_and_alarm(self.db, device, metric_type, data["value"])
+            record = MetricRecord(
+                device_id=device.id, metric_type=metric_type,
+                metric_name=data.get("name", ""), value=data["value"],
+                unit=data.get("unit", ""), collected_at=now
+            )
+            self.db.add(record)
+
+        # 评估告警（不单独提交）
+        for metric_type, data in metrics.items():
+            await self._evaluate_alarm(device, metric_type, data["value"])
+
+    async def _evaluate_alarm(self, device: Device, metric_type: str, value: float):
+        thresholds = THRESHOLDS.get(metric_type)
+        if not thresholds:
+            return
+
+        severity = None
+        if value >= thresholds.get("critical", 999):
+            severity = "critical"
+        elif value >= thresholds.get("major", 999):
+            severity = "major"
+        elif value >= thresholds.get("minor", 999):
+            severity = "minor"
+        elif value >= thresholds.get("warning", 999):
+            severity = "warning"
+
+        if severity is None:
+            return
+
+        # 检查已有告警
+        existing = await self.db.execute(
+            select(Alarm).where(
+                Alarm.device_id == device.id,
+                Alarm.alarm_type == f"{metric_type}_high",
+                Alarm.status.in_([AlarmStatus.FIRED, AlarmStatus.ACKNOWLEDGED])
+            )
+        )
+        existing_alarm = existing.scalar_one_or_none()
+
+        if existing_alarm:
+            existing_alarm.severity = severity
+            existing_alarm.metric_value = value
+            existing_alarm.message = f"{device.hostname} {metric_type} = {value}，超过{severity}阈值"
+        else:
+            alarm = Alarm(
+                device_id=device.id, alarm_type=f"{metric_type}_high", severity=severity,
+                message=f"{device.hostname} {metric_type} = {value}，超过{severity}阈值",
+                metric_value=value, threshold=thresholds[severity], status=AlarmStatus.FIRED
+            )
+            self.db.add(alarm)
+
+    @staticmethod
+    def _parse_cpu(output: str) -> float | None:
+        match = re.search(r'CPU\s*Usage[:\s]*(\d+(?:\.\d+)?)\s*%', output, re.IGNORECASE)
+        if match:
+            return float(match.group(1))
+        match = re.search(r'Max\s*CPU.*?(\d+(?:\.\d+)?)\s*%', output, re.IGNORECASE)
+        if match:
+            return float(match.group(1))
+        return None
+
+    @staticmethod
+    def _parse_memory(output: str) -> float | None:
+        match = re.search(r'Memory\s*Using\s*Percentage.*?(\d+(?:\.\d+)?)\s*%', output, re.IGNORECASE)
+        if match:
+            return float(match.group(1))
+        used_match = re.search(r'Used[:\s]*(\d+)\s*MB', output, re.IGNORECASE)
+        total_match = re.search(r'Total[:\s]*(\d+)\s*MB', output, re.IGNORECASE)
+        if used_match and total_match:
+            used = int(used_match.group(1))
+            total = int(total_match.group(1))
+            if total > 0:
+                return round(used / total * 100, 2)
+        return None
+
+    @staticmethod
+    def _parse_interfaces(output: str) -> dict:
+        stats = {"interface_up": {"value": 0, "unit": "count"}, "interface_down": {"value": 0, "unit": "count"}}
+        for line in output.strip().splitlines():
+            if "up" in line.lower() and "down" not in line.lower():
+                stats["interface_up"]["value"] += 1
+            elif "down" in line.lower():
+                stats["interface_down"]["value"] += 1
+        return stats
+
+    @staticmethod
+    def _parse_ospf_neighbors(output: str) -> int:
+        count = 0
+        for line in output.strip().splitlines():
+            if "Full" in line or "2-Way" in line:
+                count += 1
+        return count
 
 
 class AlarmService:
-    """告警管理服务"""
-
     @classmethod
     async def evaluate_and_alarm(cls, db: AsyncSession, device: Device, metric_type: str, value: float) -> Alarm | None:
         thresholds = THRESHOLDS.get(metric_type)
@@ -149,7 +225,6 @@ class AlarmService:
             await cls._auto_resolve(db, device, metric_type)
             return None
 
-        # 检查已有告警
         existing = await db.execute(
             select(Alarm).where(
                 Alarm.device_id == device.id,
@@ -193,7 +268,6 @@ class AlarmService:
             alarm.resolved_at = datetime.utcnow()
         if alarms:
             await db.commit()
-            logger.info("alarm_auto_resolved", device=device.hostname, count=len(alarms))
 
     @staticmethod
     async def acknowledge_alarm(db: AsyncSession, alarm_id: int, user_id: int) -> Alarm:
@@ -201,7 +275,7 @@ class AlarmService:
         if not alarm:
             raise ValueError("告警不存在")
         if alarm.status != AlarmStatus.FIRED:
-            raise ValueError(f"当前状态不允许确认")
+            raise ValueError("当前状态不允许确认")
         alarm.status = AlarmStatus.ACKNOWLEDGED
         alarm.acknowledged_at = datetime.utcnow()
         await db.commit()
@@ -213,7 +287,7 @@ class AlarmService:
         if not alarm:
             raise ValueError("告警不存在")
         if alarm.status not in (AlarmStatus.RESOLVED, AlarmStatus.ACKNOWLEDGED):
-            raise ValueError(f"当前状态不允许关闭")
+            raise ValueError("当前状态不允许关闭")
         alarm.status = AlarmStatus.CLOSED
         alarm.closed_at = datetime.utcnow()
         await db.commit()

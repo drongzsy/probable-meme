@@ -11,6 +11,10 @@ class MetricType(str, enum.Enum):
     MEMORY_USAGE = "memory_usage"
     INTERFACE_IN_BPS = "interface_in_bps"
     INTERFACE_OUT_BPS = "interface_out_bps"
+    INTERFACE_UP = "interface_up"
+    INTERFACE_DOWN = "interface_down"
+    OSPF_NEIGHBOR_COUNT = "ospf_neighbor_count"
+    TEMPERATURE = "temperature"
 
 
 class AlarmStatus(str, enum.Enum):
@@ -29,7 +33,7 @@ class MetricRecord(Base):
 
     id = Column(BigInteger, primary_key=True, autoincrement=True)
     device_id = Column(Integer, ForeignKey("device.id"), nullable=False)
-    metric_type = Column(SAEnum(MetricType), nullable=False)
+    metric_type = Column(SAEnum(MetricType, values_callable=lambda x: [e.value for e in x]), nullable=False)
     metric_name = Column(String(128), nullable=True)
     value = Column(Float, nullable=False)
     unit = Column(String(32), nullable=True)
@@ -52,7 +56,7 @@ class Alarm(Base):
     message = Column(Text, nullable=False)
     metric_value = Column(Float, nullable=True)
     threshold = Column(Float, nullable=True)
-    status = Column(SAEnum(AlarmStatus), default=AlarmStatus.FIRED, nullable=False)
+    status = Column(SAEnum(AlarmStatus, values_callable=lambda x: [e.value for e in x]), default=AlarmStatus.FIRED, nullable=False)
     fired_at = Column(DateTime, default=datetime.utcnow)
     acknowledged_at = Column(DateTime, nullable=True)
     resolved_at = Column(DateTime, nullable=True)
