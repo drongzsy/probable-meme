@@ -7,9 +7,10 @@ const routes = [
     component: () => import('../views/LayoutView.vue'),
     redirect: '/devices',
     children: [
-      { path: 'devices', name: 'Devices', component: () => import('../views/device/DeviceListView.vue') },
-      { path: 'topology', name: 'Topology', component: () => import('../views/device/TopologyView.vue') },
-      { path: 'webssh/:deviceId?', name: 'WebSSH', component: () => import('../views/device/WebSSHView.vue') },
+      { path: 'devices', name: '设备管理', component: () => import('../views/device/DeviceListView.vue') },
+      { path: 'topology', name: '拓扑可视化', component: () => import('../views/device/TopologyView.vue') },
+      { path: 'webssh/:deviceId?', name: 'WebSSH终端', component: () => import('../views/device/WebSSHView.vue') },
+      { path: 'ai', name: 'AI助手', component: () => import('../views/ai/AIAssistantView.vue') },
     ]
   }
 ]
@@ -19,7 +20,6 @@ const router = createRouter({
   routes
 })
 
-// 路由守卫
 router.beforeEach((to, from, next) => {
   const token = localStorage.getItem('token')
   if (to.path !== '/login' && !token) {
