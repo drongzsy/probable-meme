@@ -9,12 +9,14 @@ D:\IP仿真工作台项目
 - 数据库：MySQL 8.0 + MinIO
 - AI/LLM：Ollama / OpenAI兼容API + sentence-transformers
 - 知识库：RAG Web UI（独立Docker服务，OpenAPI接口）
+- 监控采集：SSH采集（替代SNMP，因eNSP WEAKEA限制）
 
 ## 设备管理方式
 - eNSP REST API不可用，全部通过SSH管理设备
 - SimAdapter适配层以SSHAdapter为主实现
+- 监控采集使用SSH命令（display cpu-usage/memory-usage/interface brief）
 - 管理子网：192.168.100.0/24
-- 交换机密码：Chasdfgh_777（后续改__REDACTED_DEVICE_PASSWORD__）
+- 交换机密码：__REDACTED_DEVICE_PASSWORD__
 - 路由器密码：__REDACTED_DEVICE_PASSWORD__
 - 用户名：Rfvbgt#123
 
@@ -29,7 +31,7 @@ D:\IP仿真工作台项目
 
 ## 关键设计决策
 - 设备管理全部通过SSH（eNSP API不可用）
-- SimAdapter适配层以SSHAdapter为主
+- 监控采集使用SSH命令（SNMP受WEAKEA限制）
 - 知识库双层架构（RAG Web UI独立 + 工作台API调用）
 - LLM降级策略（不可用时切换RAG+静态模板）
 - 契约驱动：后端先输出Swagger，前端基于Mock并行
