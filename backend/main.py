@@ -47,6 +47,7 @@ from modules.webssh.router import router as webssh_router
 from modules.ai_text.router import router as ai_router
 from modules.deploy.router import router as deploy_router
 from modules.monitor.router import router as monitor_router
+from modules.training.router import router as training_router
 
 app.include_router(auth_router, prefix="/api/v1")
 app.include_router(device_router, prefix="/api/v1")
@@ -54,3 +55,4 @@ app.include_router(webssh_router, prefix="/api/v1")
 app.include_router(ai_router, prefix="/api/v1")
 app.include_router(deploy_router, prefix="/api/v1")
 app.include_router(monitor_router, prefix="/api/v1")
+app.include_router(training_router, prefix="/api/v1")
