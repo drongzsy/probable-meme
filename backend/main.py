@@ -43,6 +43,8 @@ async def health_check():
 # 注册路由
 from modules.auth.router import router as auth_router
 from modules.device.router import router as device_router
+from modules.webssh.router import router as webssh_router
 
 app.include_router(auth_router, prefix="/api/v1")
 app.include_router(device_router, prefix="/api/v1")
+app.include_router(webssh_router, prefix="/api/v1")
