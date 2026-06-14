@@ -1,0 +1,91 @@
+"""配置下发模块数据模型"""
+from sqlalchemy import Column, Integer, String, Boolean, DateTime, Text, ForeignKey, Enum as SAEnum, Index, JSON
+from sqlalchemy.orm import relationship
+from datetime import datetime
+import enum
+from core.database import Base
+
+
+class DeployStatus(str, enum.Enum):
+    PENDING = "pending"
+    VALIDATING = "validating"
+    DEPLOYING = "deploying"
+    VERIFYING = "verifying"
+    SUCCESS = "success"
+    FAILED = "failed"
+    ROLLED_BACK = "rolled_back"
+    CANCELLED = "cancelled"
+
+
+class ChangeLevel(str, enum.Enum):
+    EMERGENCY = "emergency"
+    DAILY = "daily"
+    HIGH_RISK = "high_risk"
+
+
+class DeployTask(Base):
+    __tablename__ = "deploy_task"
+    __table_args__ = (
+        Index("ix_deploy_device", "device_id"),
+        Index("ix_deploy_transaction", "transaction_id"),
+        Index("ix_deploy_status", "status"),
+    )
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    transaction_id = Column(String(64), nullable=True, index=True)
+    device_id = Column(Integer, ForeignKey("device.id"), nullable=False)
+    template_id = Column(Integer, ForeignKey("config_template.id"), nullable=True)
+    config_content = Column(Text, nullable=False)
+    config_watermark = Column(String(256), nullable=True)
+    status = Column(SAEnum(DeployStatus), default=DeployStatus.PENDING, nullable=False)
+    engine = Column(String(16), default="netmiko")
+    change_level = Column(SAEnum(ChangeLevel), default=ChangeLevel.DAILY)
+    result_output = Column(Text, nullable=True)
+    error_message = Column(Text, nullable=True)
+    retry_count = Column(Integer, default=0)
+    backup_config = Column(Text, nullable=True)
+    rollback_output = Column(Text, nullable=True)
+    verified = Column(Boolean, default=False)
+    verify_diff = Column(Text, nullable=True)
+    operator_id = Column(Integer, ForeignKey("user.id"), nullable=False)
+    started_at = Column(DateTime, nullable=True)
+    completed_at = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+    device = relationship("Device", back_populates="deploy_tasks")
+    template = relationship("ConfigTemplate")
+    operator = relationship("User")
+
+
+class ConfigTemplate(Base):
+    __tablename__ = "config_template"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    name = Column(String(128), nullable=False, unique=True)
+    description = Column(Text, nullable=True)
+    content = Column(Text, nullable=False)
+    variables = Column(JSON, nullable=True)
+    category = Column(String(64), nullable=True)
+    is_active = Column(Boolean, default=True)
+    created_by = Column(Integer, ForeignKey("user.id"), nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+
+class ConfigVersion(Base):
+    __tablename__ = "config_version"
+    __table_args__ = (
+        Index("ix_configver_device", "device_id"),
+    )
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    device_id = Column(Integer, ForeignKey("device.id"), nullable=False)
+    deploy_task_id = Column(Integer, ForeignKey("deploy_task.id"), nullable=True)
+    version_number = Column(Integer, nullable=False)
+    config_snapshot = Column(Text, nullable=False)
+    change_description = Column(Text, nullable=True)
+    created_by = Column(Integer, ForeignKey("user.id"), nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+    device = relationship("Device", back_populates="config_versions")

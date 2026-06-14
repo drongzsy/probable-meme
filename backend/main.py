@@ -45,8 +45,12 @@ from modules.auth.router import router as auth_router
 from modules.device.router import router as device_router
 from modules.webssh.router import router as webssh_router
 from modules.ai_text.router import router as ai_router
+from modules.deploy.router import router as deploy_router
+from modules.monitor.router import router as monitor_router
 
 app.include_router(auth_router, prefix="/api/v1")
 app.include_router(device_router, prefix="/api/v1")
 app.include_router(webssh_router, prefix="/api/v1")
 app.include_router(ai_router, prefix="/api/v1")
+app.include_router(deploy_router, prefix="/api/v1")
+app.include_router(monitor_router, prefix="/api/v1")
