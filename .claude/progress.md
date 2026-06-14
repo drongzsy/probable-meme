@@ -1,23 +1,26 @@
 # 开发进度追踪
 
-## 当前阶段：阶段1 - 基础骨架
-## 当前任务：Day 3 完成，开始 Day 4
+## 当前阶段：阶段1完成，准备阶段2
+## 当前任务：阶段1验收通过
 
 ### 已完成
-- [x] Day 1: 项目初始化与核心基础（全部完成）
-- [x] Day 2: 认证与设备管理（全部完成）
+- [x] Day 1: 项目初始化与核心基础
+- [x] Day 2: 认证与设备管理
 - [x] Day 3: 拓扑发现引擎+WebSSH终端
-  - [x] modules/device/topology_discovery.py（BFS递归+三级降级+子网扫描）
-  - [x] engines/netmiko_exec.py（NetmikoExecutor+SSHExecutor）
-  - [x] modules/webssh/proxy.py（SSHProxySession+会话隔离）
-  - [x] modules/webssh/session_logger.py（JSON Lines日志）
-  - [x] modules/webssh/router.py（WebSocket端点）
+- [x] Day 4: 前端骨架
+- [x] 阶段1验收：全部通过
 
-### 测试结果
-- [x] 全部模块导入测试：通过（20个路由）
-- [x] 拓扑解析方法：通过
-- [x] WebSSH模块：通过
+### 阶段1验收结果
+- [x] 20个API路由注册成功
+- [x] 15个核心模块全部导入成功
+- [x] JWT认证流程：通过
+- [x] 设备状态机：通过
+- [x] 拓扑解析：通过
+- [x] 前端构建：通过（1,033 kB JS + 357 kB CSS）
 
-### 待完成
-- [ ] Day 4: 前端骨架
-- [ ] 阶段1验收
+### 待开发
+- [ ] 阶段2：AI能力（第2周）
+  - [ ] Day 1: LLM Provider + RAG客户端
+  - [ ] Day 2: AI配置生成+日志
+  - [ ] Day 3-3.5: AI前端页面
+  - [ ] 阶段2验收
