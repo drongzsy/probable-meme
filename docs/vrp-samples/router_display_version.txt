@@ -1,0 +1,5 @@
+Huawei Versatile Routing Platform Software
+VRP (R) software, Version 8.241 (NE40E-X16 V800R024C10SPC200B131)
+Copyright (C) 2012-2024 Huawei Technologies Co., Ltd.
+HUAWEI NE40E-X16 uptime is 5 days, 13 hours, 27 minutes 
+SVRP Platform Version 1.0

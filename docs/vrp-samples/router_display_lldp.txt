@@ -1,0 +1,6 @@
+Local Intf                     Neighbor Dev         Neighbor Intf        Exptime (sec)
+--------------------------------------------------------------------------------------
+GigabitEthernet0/0/0           S-1                  GE1/0/6                         91
+GigabitEthernet3/0/0           C-2                  GigabitEthernet3/0/0           102
+GigabitEthernet3/0/2           BB-1                 GigabitEthernet3/0/2           115
+GigabitEthernet3/0/8           S-12                 GE1/0/1                        114

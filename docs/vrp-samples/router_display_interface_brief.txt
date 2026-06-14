@@ -1,0 +1,23 @@
+PHY: Physical
+*down: administratively down
+^down: standby
+(l): loopback
+(s): spoofing
+(E): E-Trunk down
+(b): BFD down
+(B): Bit-error-detection down
+(e): ETHOAM down
+(d): Dampening Suppressed
+(p): port alarm down
+(ld): port-detect trigger down
+(mf): mac-flapping blocked
+(c): CFM down
+(sd): STP instance discarding
+(D): DF backup down
+InUti/OutUti: input utility/output utility
+Interface                   PHY   Protocol  InUti OutUti   inErrors  outErrors
+GigabitEthernet0/0/0        up    up        0.01%  0.01%          0          0
+GigabitEthernet3/0/0        up    up           0%     0%          0          0
+GigabitEthernet3/0/1        down  down         0%     0%          0          0
+GigabitEthernet3/0/2        up    up           0%     0%          0          0
+GigabitEthernet3/0/3        down  down         0%     0%          0          0
