@@ -51,7 +51,7 @@ class Topology(Base):
     id = Column(Integer, primary_key=True, autoincrement=True)
     name = Column(String(128), nullable=False)
     description = Column(Text, nullable=True)
-    topology_type = Column(SAEnum(TopologyType), nullable=False, default=TopologyType.MAIN)
+    topology_type = Column(SAEnum(TopologyType, values_callable=lambda x: [e.value for e in x]), nullable=False, default=TopologyType.MAIN)
     parent_id = Column(Integer, ForeignKey("topology.id"), nullable=True)
     owner_id = Column(Integer, ForeignKey("user.id"), nullable=True)
     device_count = Column(Integer, default=0)
@@ -75,8 +75,8 @@ class Device(Base):
     hostname = Column(String(128), nullable=False)
     mgmt_ip = Column(String(45), nullable=False)
     ssh_port = Column(Integer, default=22)
-    device_type = Column(SAEnum(DeviceType), nullable=False)
-    vendor = Column(SAEnum(DeviceVendor), default=DeviceVendor.HUAWEI)
+    device_type = Column(SAEnum(DeviceType, values_callable=lambda x: [e.value for e in x]), nullable=False)
+    vendor = Column(SAEnum(DeviceVendor, values_callable=lambda x: [e.value for e in x]), default=DeviceVendor.HUAWEI)
     model = Column(String(64), nullable=True)
     vrp_version = Column(String(64), nullable=True)
 
@@ -84,7 +84,7 @@ class Device(Base):
     password_encrypted = Column(String(512), nullable=True)
     enable_encrypted = Column(String(512), nullable=True)
 
-    status = Column(SAEnum(DeviceStatus), default=DeviceStatus.UNKNOWN, nullable=False)
+    status = Column(SAEnum(DeviceStatus, values_callable=lambda x: [e.value for e in x]), default=DeviceStatus.UNKNOWN, nullable=False)
     last_seen_at = Column(DateTime, nullable=True)
     status_changed_at = Column(DateTime, nullable=True)
 
@@ -97,10 +97,10 @@ class Device(Base):
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
     topology = relationship("Topology", back_populates="devices")
-    config_versions = relationship("ConfigVersion", back_populates="device")
-    deploy_tasks = relationship("DeployTask", back_populates="device")
-    metric_records = relationship("MetricRecord", back_populates="device")
-    alarms = relationship("Alarm", back_populates="device")
+    config_versions = relationship("ConfigVersion", back_populates="device", lazy="selectin")
+    deploy_tasks = relationship("DeployTask", back_populates="device", lazy="selectin")
+    metric_records = relationship("MetricRecord", back_populates="device", lazy="selectin")
+    alarms = relationship("Alarm", back_populates="device", lazy="selectin")
 
 
 class TopologyLink(Base):
@@ -123,24 +123,3 @@ class TopologyLink(Base):
     topology = relationship("Topology", back_populates="links")
     source_device = relationship("Device", foreign_keys=[source_device_id])
     target_device = relationship("Device", foreign_keys=[target_device_id])
-
-
-class Site(Base):
-    __tablename__ = "site"
-    id = Column(Integer, primary_key=True, autoincrement=True)
-    name = Column(String(128), nullable=False)
-    address = Column(String(256), nullable=True)
-    description = Column(Text, nullable=True)
-    created_at = Column(DateTime, default=datetime.utcnow)
-    devices = relationship("Device", backref="site")
-
-
-class DeviceGroup(Base):
-    __tablename__ = "device_group"
-    id = Column(Integer, primary_key=True, autoincrement=True)
-    name = Column(String(128), nullable=False)
-    description = Column(Text, nullable=True)
-    parent_id = Column(Integer, ForeignKey("device_group.id"), nullable=True)
-    created_at = Column(DateTime, default=datetime.utcnow)
-    devices = relationship("Device", backref="group")
-    parent = relationship("DeviceGroup", remote_side=[id], backref="children")

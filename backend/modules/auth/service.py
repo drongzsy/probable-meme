@@ -21,12 +21,13 @@ class AuthService:
 
         user.last_login_at = datetime.utcnow()
         await db.commit()
+        await db.refresh(user)
 
         token = create_access_token(user.id, user.username, user.role.value)
         return {
             "access_token": token,
             "token_type": "bearer",
-            "user": {"id": user.id, "username": user.username, "display_name": user.display_name, "role": user.role.value}
+            "user": user  # 返回User对象，让Pydantic序列化
         }
 
     @staticmethod

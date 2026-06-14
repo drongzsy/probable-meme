@@ -10,7 +10,7 @@ services:
     environment:
       - APP_ENV=production
       - MYSQL_HOST=127.0.0.1
-      - MYSQL_PORT=3306
+      - MYSQL_PORT=3307
       - MYSQL_USER=sim_admin
       - MYSQL_PASSWORD=${MYSQL_PASSWORD}
       - MYSQL_DB=sim_workspace
@@ -37,7 +37,8 @@ services:
   mysql:
     image: mysql:8.0
     container_name: sim-mysql
-    network_mode: host
+    ports:
+      - "3307:3306"
     environment:
       - MYSQL_ROOT_PASSWORD=${MYSQL_ROOT_PASSWORD}
       - MYSQL_DATABASE=sim_workspace
@@ -52,7 +53,7 @@ services:
       --collation-server=utf8mb4_unicode_ci
       --max-connections=200
     healthcheck:
-      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1"]
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost"]
       interval: 10s
       timeout: 5s
       retries: 5

@@ -7,7 +7,7 @@ from core.database import Base
 
 
 class UserRole(str, enum.Enum):
-    ADMIN = "admin"
+    ADMIN = "admin"  # 与数据库enum('admin','user')匹配
     USER = "user"
 
 
@@ -18,7 +18,7 @@ class User(Base):
     username = Column(String(64), unique=True, nullable=False, index=True)
     hashed_password = Column(String(256), nullable=False)
     display_name = Column(String(128), nullable=True)
-    role = Column(SAEnum(UserRole), nullable=False, default=UserRole.USER)
+    role = Column(SAEnum(UserRole, values_callable=lambda x: [e.value for e in x]), nullable=False, default=UserRole.USER)
     is_active = Column(Boolean, default=True)
     last_login_at = Column(DateTime, nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow)

@@ -40,6 +40,13 @@ async def health_check():
     return JSONResponse(content=result, status_code=status_code)
 
 
+# 导入所有模型（确保SQLAlchemy能解析所有关系）
+from modules.auth.models import User, AuditLog
+from modules.device.models import Device, Topology, TopologyLink
+from modules.deploy.models import DeployTask, ConfigTemplate, ConfigVersion
+from modules.monitor.models import MetricRecord, Alarm
+from modules.training.models import TrainingLab, TrainingSession, FaultInjection
+
 # 注册路由
 from modules.auth.router import router as auth_router
 from modules.device.router import router as device_router
