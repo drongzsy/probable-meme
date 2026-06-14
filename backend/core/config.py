@@ -1,0 +1,93 @@
+"""全局配置 - 通过环境变量或.env文件加载"""
+from pydantic_settings import BaseSettings
+from functools import lru_cache
+
+
+class Settings(BaseSettings):
+    """全局配置"""
+    # 应用基础
+    app_name: str = "IP仿真运维管理工作站"
+    app_version: str = "1.0.0"
+    debug: bool = False
+    api_prefix: str = "/api/v1"
+
+    # 数据库
+    db_host: str = "127.0.0.1"
+    db_port: int = 3306
+    db_name: str = "sim_workspace"
+    db_user: str = "root"
+    db_password: str = ""
+    db_pool_size: int = 10
+    db_max_overflow: int = 20
+
+    # MinIO
+    minio_endpoint: str = "127.0.0.1:9000"
+    minio_access_key: str = ""
+    minio_secret_key: str = ""
+    minio_bucket: str = "sim-workstation"
+    minio_secure: bool = False
+
+    # JWT
+    jwt_secret_key: str = "CHANGE_ME_IN_PRODUCTION"
+    jwt_algorithm: str = "HS256"
+    jwt_expire_minutes: int = 480
+
+    # 设备凭证
+    device_default_username: str = ""
+    device_default_password: str = ""
+    device_default_enable: str = ""
+
+    # Fernet密钥
+    fernet_key: str = ""
+
+    # LLM配置
+    llm_provider: str = "ollama"
+    llm_base_url: str = "http://127.0.0.1:11434"
+    llm_model: str = "qwen2.5:7b"
+    llm_api_key: str = ""
+    llm_max_tokens: int = 2048
+    llm_temperature: float = 0.3
+
+    # Embedding
+    embedding_model: str = "BAAI/bge-small-zh-v1.5"
+    embedding_device: str = "cpu"
+
+    # 网络执行
+    ssh_connect_timeout: int = 10
+    ssh_command_timeout: int = 30
+    deploy_max_concurrent: int = 5
+    deploy_batch_size: int = 5
+    deploy_batch_interval: float = 2.0
+
+    # 拓扑发现
+    topology_max_depth: int = 10
+    topology_discovery_timeout: int = 300
+    topology_concurrent_ssh: int = 5
+
+    # 监控
+    monitor_collect_interval: int = 60
+    monitor_batch_size: int = 5
+    monitor_batch_interval: float = 2.0
+    monitor_device_timeout: int = 10
+    monitor_retention_days: int = 30
+
+    # eNSP
+    ensp_api_endpoint: str = ""
+    ensp_health_check_interval: int = 300
+
+    # WebSSH
+    webssh_port: int = 7681
+
+    # 日志
+    log_level: str = "INFO"
+    log_dir: str = "logs"
+    log_retention_days: int = 30
+
+    class Config:
+        env_file = ".env"
+        env_file_encoding = "utf-8"
+
+
+@lru_cache()
+def get_settings() -> Settings:
+    return Settings()

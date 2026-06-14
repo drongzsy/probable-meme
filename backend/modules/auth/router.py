@@ -1,0 +1,49 @@
+"""认证模块路由"""
+from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy.ext.asyncio import AsyncSession
+from core.database import get_async_session
+from core.dependencies import get_current_user
+from modules.auth.service import AuthService
+from modules.auth.schemas import UserLogin, UserCreate, TokenResponse, UserResponse, PasswordChange
+
+router = APIRouter(prefix="/auth", tags=["认证"])
+
+
+@router.post("/login", response_model=TokenResponse)
+async def login(data: UserLogin, db: AsyncSession = Depends(get_async_session)):
+    try:
+        result = await AuthService.login(db, data.username, data.password)
+        return result
+    except ValueError as e:
+        raise HTTPException(status_code=401, detail=str(e))
+
+
+@router.post("/users", response_model=UserResponse)
+async def create_user(data: UserCreate, db: AsyncSession = Depends(get_async_session), current_user: dict = Depends(get_current_user)):
+    if current_user["role"] != "admin":
+        raise HTTPException(status_code=403, detail="需要管理员权限")
+    try:
+        user = await AuthService.create_user(db, data.username, data.password, data.display_name, data.role)
+        return user
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.get("/me", response_model=UserResponse)
+async def get_me(current_user: dict = Depends(get_current_user), db: AsyncSession = Depends(get_async_session)):
+    from sqlalchemy import select
+    from modules.auth.models import User
+    result = await db.execute(select(User).where(User.id == current_user["user_id"]))
+    user = result.scalar_one_or_none()
+    if not user:
+        raise HTTPException(status_code=404, detail="用户不存在")
+    return user
+
+
+@router.put("/password")
+async def change_password(data: PasswordChange, db: AsyncSession = Depends(get_async_session), current_user: dict = Depends(get_current_user)):
+    try:
+        await AuthService.change_password(db, current_user["user_id"], data.old_password, data.new_password)
+        return {"message": "密码修改成功"}
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))

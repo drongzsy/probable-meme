@@ -1,38 +1,44 @@
 # 开发进度追踪
 
-## 当前阶段：准备阶段（已完成）
-## 项目路径：D:\IP仿真工作台项目
+## 当前阶段：阶段1 - 基础骨架
+## 当前任务：Day 1-2 完成
 
 ### 已完成
-- [x] 项目迁移到D盘
-- [x] 仿真子网连通性验证（192.168.100.0/24）
-- [x] 交换机SSH登录验证（S-2/S-3/S-11/S-12）
-- [x] 路由器SSH登录验证（C-1/C-2/BB-1/BB-2）
-- [x] VRP命令样本收集
-- [x] MIB OID对照表整理
-- [x] 知识库架构设计（方案B）
-- [x] 架构参考文档
-- [x] Agent B任务清单
-- [x] Git仓库初始化
-- [x] 后端目录结构创建
-- [x] Python虚拟环境创建
-- [x] Python依赖安装（FastAPI/SQLAlchemy/httpx等）
-- [x] SNMP工具安装验证
+- [x] Day 1: 项目初始化与核心基础
+  - [x] 后端项目骨架（pyproject.toml+依赖）
+  - [x] core/config.py（Pydantic Settings）
+  - [x] core/database.py（SQLAlchemy异步引擎）
+  - [x] core/logger.py（structlog+日志文件）
+  - [x] core/exceptions.py（统一异常处理）
+  - [x] core/retry_engine.py（指数退避重试）
+  - [x] core/security.py（JWT+bcrypt+Fernet加密）
+  - [x] core/health.py（健康检查探针）
+  - [x] core/dependencies.py（FastAPI依赖注入）
+  - [x] main.py（FastAPI入口+路由注册）
+  - [x] docker-compose.yml（6+1服务）
+  - [x] nginx/nginx.conf（API/SSE/WS转发）
+  - [x] backend/Dockerfile
+  - [x] init-sql/01-init.sql
 
-### 环境状态
-| 组件 | 状态 | 版本 |
-|------|------|------|
-| Python | 已就绪 | 3.12.3 |
-| FastAPI | 已就绪 | 0.136.3 |
-| SQLAlchemy | 已就绪 | 2.0.50 |
-| httpx | 已就绪 | 0.28.1 |
-| SNMP | 已就绪 | 5.9.4 |
-| Git | 已就绪 | 2.43.0 |
-| Docker | 已就绪 | 29.1.3 |
+- [x] Day 2: 认证与设备管理
+  - [x] modules/auth/models.py（User+AuditLog表）
+  - [x] modules/auth/schemas.py
+  - [x] modules/auth/service.py（AuthService+AuditService）
+  - [x] modules/auth/router.py（登录/登出/用户管理）
+  - [x] modules/device/models.py（Device+Topology+TopologyLink+Site+DeviceGroup）
+  - [x] modules/device/schemas.py
+  - [x] modules/device/service.py（DeviceService+TopologyService）
+  - [x] modules/device/router.py（设备CRUD+拓扑管理）
 
-### 待开发
-- [ ] 阶段1：基础底座搭建
-- [ ] 阶段2：核心运维能力
-- [ ] 阶段3：AI语言能力
-- [ ] 阶段4：实训与联调
-- [ ] 阶段5：验收与优化
+### 测试结果
+- [x] core模块导入测试：通过
+- [x] auth模块导入测试：通过
+- [x] device模块导入测试：通过
+- [x] 状态机验证：通过
+- [x] JWT认证流程：通过
+- [x] main.py路由注册：19个路由
+
+### 待完成
+- [ ] Day 3: 拓扑发现引擎+WebSSH终端
+- [ ] Day 4: 前端骨架
+- [ ] 阶段1验收
