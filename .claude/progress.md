@@ -1,6 +1,6 @@
 # 开发进度追踪
 
-## 当前阶段：阶段2-3前端完成，准备联调测试
+## 当前阶段：P3配置下发引擎完成，准备P3-D2
 ## 项目路径：D:\IP仿真工作台项目
 ## 最后更新：2026-06-15
 
@@ -65,6 +65,16 @@
 - [x] AI准确率评估脚本：scripts/ai_accuracy_eval.py（3型号×20场景=60用例，静态+实时两种模式）
 - [x] 测试：tests/test_ai_text/test_llm_service.py（17个测试全部通过）
 - [x] 所有模块import验证通过
+
+### P3-D1 配置下发引擎（2026-06-15）
+- [x] backend/modules/deploy/models.py（DeployTask/DeployStatus/ChangeLevel/ConfigTemplate/ConfigVersion）
+- [x] backend/modules/deploy/vrp_validator.py（VRP四层校验：L1命令存在/L2视图匹配/L3参数格式/L4型号兼容）
+- [x] backend/engines/netmiko_exec.py（NetmikoExecutor+SSHExecutor，已有）
+- [x] backend/engines/ansible_exec.py（AnsibleExecutor：playbook/adhoc执行，inventory注入防护，temp文件0o600权限，TimeoutError处理）
+- [x] backend/modules/deploy/service.py（DeployService：批量下发+回滚+配置备份，已有）
+- [x] backend/modules/deploy/schemas.py（DeployRequest/Response/TemplateCreate/Response，已有）
+- [x] 代码审查：修复CRITICAL（凭证文件权限）+ HIGH（inventory注入/TimeoutError/日志脱敏/硬编码密码）
+- [x] 测试：55个测试全部通过（VRP校验26+Ansible执行21+Models 4+集成4）
 
 ### 待完成
 - [ ] Ollama安装+模型下载（需要网络稳定）
