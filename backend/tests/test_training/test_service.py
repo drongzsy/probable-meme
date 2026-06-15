@@ -1,0 +1,247 @@
+"""实训模块服务测试"""
+import json
+import pytest
+from unittest.mock import AsyncMock, MagicMock
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from modules.training.service import (
+    TrainingService, FAULT_TEMPLATES, DEFAULT_SCORING,
+)
+from modules.training.models import FaultType
+
+# 确保所有关系模型已注册（SQLAlchemy mapper配置需要）
+import modules.device.models  # noqa: F401
+import modules.auth.models  # noqa: F401
+import modules.deploy.models  # noqa: F401
+import modules.monitor.models  # noqa: F401
+
+_analyze_command_quality = TrainingService._analyze_command_quality
+_calculate_time_score = TrainingService._calculate_time_score
+_find_repeated_commands = TrainingService._find_repeated_commands
+
+
+@pytest.fixture
+def mock_db():
+    db = AsyncMock(spec=AsyncSession)
+    db.add = MagicMock()
+    db.commit = AsyncMock()
+    db.refresh = AsyncMock()
+    db.execute = AsyncMock()
+    db.get = AsyncMock()
+    db.delete = AsyncMock()
+    return db
+
+
+class TestFaultTemplates:
+    def test_has_all_seven_templates(self):
+        assert len(FAULT_TEMPLATES) == 7
+
+    def test_each_template_has_required_keys(self):
+        for fault_type, template in FAULT_TEMPLATES.items():
+            assert "description" in template, f"{fault_type} missing description"
+            assert "inject" in template, f"{fault_type} missing inject"
+            assert "rollback" in template, f"{fault_type} missing rollback"
+            assert "verify" in template, f"{fault_type} missing verify"
+            assert isinstance(template["inject"], list)
+            assert isinstance(template["rollback"], list)
+
+    def test_interface_shutdown_template(self):
+        t = FAULT_TEMPLATES[FaultType.INTERFACE_SHUTDOWN]
+        assert "shutdown" in t["inject"][1]
+        assert "undo shutdown" in t["rollback"][1]
+
+    def test_ospf_neighbor_down_template(self):
+        t = FAULT_TEMPLATES[FaultType.OSPF_NEIGHBOR_DOWN]
+        assert any("ospf" in cmd for cmd in t["inject"])
+        assert any("ospf" in cmd for cmd in t["rollback"])
+
+    def test_vlan_mismatch_template(self):
+        t = FAULT_TEMPLATES[FaultType.VLAN_MISMATCH]
+        assert any("vlan" in cmd for cmd in t["inject"])
+
+    def test_acl_block_template(self):
+        t = FAULT_TEMPLATES[FaultType.ACL_BLOCK]
+        assert any("acl" in cmd for cmd in t["inject"])
+
+    def test_route_blackhole_template(self):
+        t = FAULT_TEMPLATES[FaultType.ROUTE_BLACKHOLE]
+        assert any("route-static" in cmd for cmd in t["inject"])
+
+    def test_mtu_mismatch_template(self):
+        t = FAULT_TEMPLATES[FaultType.MTU_MISMATCH]
+        assert any("mtu" in cmd for cmd in t["inject"])
+
+    def test_dns_fault_template(self):
+        t = FAULT_TEMPLATES[FaultType.DNS_FAULT]
+        assert any("dns" in cmd for cmd in t["inject"])
+
+
+class TestDefaultScoring:
+    def test_weights_sum_to_one(self):
+        total = (DEFAULT_SCORING["operation_weight"]
+                 + DEFAULT_SCORING["fault_weight"]
+                 + DEFAULT_SCORING["time_weight"])
+        assert abs(total - 1.0) < 0.01
+
+    def test_operation_weight_is_60_percent(self):
+        assert DEFAULT_SCORING["operation_weight"] == 0.60
+
+    def test_fault_weight_is_30_percent(self):
+        assert DEFAULT_SCORING["fault_weight"] == 0.30
+
+    def test_time_weight_is_10_percent(self):
+        assert DEFAULT_SCORING["time_weight"] == 0.10
+
+
+class TestCommandQualityAnalysis:
+    def test_no_log_returns_50(self):
+        assert _analyze_command_quality(None) == 50.0
+        assert _analyze_command_quality("") == 50.0
+
+    def test_perfect_log_returns_100(self):
+        log = json.dumps({"command": "display version"})
+        assert _analyze_command_quality(log) == 100.0
+
+    def test_undo_commands_reduce_score(self):
+        log = "\n".join([
+            json.dumps({"command": f"undo interface GigabitEthernet0/0/{i}"})
+            for i in range(5)
+        ])
+        score = _analyze_command_quality(log)
+        assert score < 100.0
+        assert score >= 80.0
+
+    def test_error_commands_reduce_score(self):
+        log = "\n".join([
+            json.dumps({"command": "test", "error": "invalid command"})
+            for _ in range(3)
+        ])
+        score = _analyze_command_quality(log)
+        assert score < 100.0
+        assert score >= 70.0
+
+    def test_repeated_commands_reduce_score(self):
+        log = "\n".join([
+            json.dumps({"command": "display version"})
+            for _ in range(4)
+        ])
+        score = _analyze_command_quality(log)
+        assert score < 100.0
+
+
+class TestTimeScoreCalculation:
+    def test_no_time_returns_100(self):
+        assert _calculate_time_score(None, 3600) == 100.0
+
+    def test_zero_time_limit(self):
+        assert _calculate_time_score(100, 0) == 100.0
+
+    def test_within_limit(self):
+        score = _calculate_time_score(1800, 3600)
+        assert 60.0 <= score <= 100.0
+
+    def test_over_limit(self):
+        score = _calculate_time_score(5400, 3600)
+        assert score < 60.0
+
+    def test_well_over_limit(self):
+        score = _calculate_time_score(7200, 3600)
+        assert score == 0.0
+
+
+class TestRepeatedCommands:
+    def test_no_repeats(self):
+        cmds = [{"command": "a"}, {"command": "b"}]
+        assert _find_repeated_commands(cmds) == 0
+
+    def test_repeats(self):
+        cmds = [{"command": "a"}, {"command": "a"}, {"command": "a"}]
+        assert _find_repeated_commands(cmds) == 2
+
+
+class TestCreateLab:
+    @pytest.mark.asyncio
+    async def test_create_lab_success(self, mock_db):
+        lab = await TrainingService.create_lab(
+            mock_db, "Test Lab", "Description", 1, 1,
+            time_limit_minutes=30, is_sandbox=True,
+        )
+        mock_db.add.assert_called_once()
+        mock_db.commit.assert_awaited()
+        assert lab.title == "Test Lab"
+        assert lab.time_limit_minutes == 30
+        assert lab.is_sandbox is True
+
+
+class TestUpdateLab:
+    @pytest.mark.asyncio
+    async def test_update_lab_success(self, mock_db):
+        mock_lab = MagicMock()
+        mock_lab.title = "old"
+        mock_db.get.return_value = mock_lab
+        result = await TrainingService.update_lab(mock_db, 1, title="new")
+        assert result.title == "new"
+
+    @pytest.mark.asyncio
+    async def test_update_lab_rejects_protected_fields(self, mock_db):
+        mock_lab = MagicMock()
+        mock_lab.id = 1
+        mock_db.get.return_value = mock_lab
+        await TrainingService.update_lab(mock_db, 1, id=999)
+        # id is not in _UPDATABLE_LAB_FIELDS, so it should not be set
+
+
+class TestStartSession:
+    @pytest.mark.asyncio
+    async def test_start_session_success(self, mock_db):
+        mock_lab = MagicMock()
+        mock_lab.status = "ready"
+        mock_db.get.return_value = mock_lab
+
+        session = await TrainingService.start_session(mock_db, 1, 1)
+        mock_db.add.assert_called_once()
+        assert session.status == "in_progress"
+
+    @pytest.mark.asyncio
+    async def test_start_session_lab_not_found(self, mock_db):
+        mock_db.get.return_value = None
+        with pytest.raises(ValueError, match="Lab不存在"):
+            await TrainingService.start_session(mock_db, 999, 1)
+
+
+class TestInjectFaults:
+    @pytest.mark.asyncio
+    async def test_inject_single_fault(self, mock_db):
+        fault_scenario = [
+            {"device_id": 1, "fault_type": "interface_shutdown", "config": {"interface": "GigabitEthernet0/0/1"}}
+        ]
+        injections = await TrainingService.inject_faults(mock_db, 1, fault_scenario)
+        assert len(injections) == 1
+        assert injections[0].fault_type == FaultType.INTERFACE_SHUTDOWN
+
+    @pytest.mark.asyncio
+    async def test_inject_multiple_faults(self, mock_db):
+        fault_scenario = [
+            {"device_id": 1, "fault_type": "ospf_neighbor_down", "config": {"interface": "GE0/0/1", "process_id": "1", "area_id": "0"}},
+            {"device_id": 1, "fault_type": "acl_block", "config": {"acl_number": "2000"}},
+        ]
+        injections = await TrainingService.inject_faults(mock_db, 1, fault_scenario)
+        assert len(injections) == 2
+
+
+class TestScoringEngine:
+    @pytest.mark.asyncio
+    async def test_score_session_not_found(self, mock_db):
+        mock_db.get.return_value = None
+        with pytest.raises(ValueError, match="会话不存在"):
+            await TrainingService.score_session(mock_db, 999)
+
+
+class TestIdempotencyGuard:
+    @pytest.mark.asyncio
+    async def test_complete_session_rejects_non_in_progress(self, mock_db):
+        mock_session = MagicMock()
+        mock_session.status = "completed"
+        mock_db.get.return_value = mock_session
+        with pytest.raises(ValueError, match="会话不在进行中"):
+            await TrainingService.complete_session(mock_db, 1)

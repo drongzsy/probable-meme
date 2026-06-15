@@ -1,5 +1,6 @@
 """实训模块Schema"""
-from pydantic import BaseModel
+import re
+from pydantic import BaseModel, field_validator
 from typing import Optional, List
 
 
@@ -9,16 +10,133 @@ class LabCreate(BaseModel):
     topology_id: int
     objectives: Optional[list] = None
     scoring_rules: Optional[dict] = None
+    time_limit_minutes: Optional[int] = 60
+    is_sandbox: Optional[bool] = False
+
+    @field_validator("time_limit_minutes")
+    @classmethod
+    def validate_time_limit(cls, v: int) -> int:
+        if v < 5 or v > 480:
+            raise ValueError("时间限制必须在5-480分钟之间")
+        return v
+
+
+class LabUpdate(BaseModel):
+    title: Optional[str] = None
+    description: Optional[str] = None
+    status: Optional[str] = None
+    objectives: Optional[list] = None
+    scoring_rules: Optional[dict] = None
+    time_limit_minutes: Optional[int] = None
+    is_sandbox: Optional[bool] = None
 
 
 class SessionCreate(BaseModel):
     lab_id: int
 
 
+# ── 故障注入配置值白名单正则 ──────────────────────────────────────────
+_FAULT_VALUE_PATTERNS = {
+    "interface": re.compile(r"^[A-Za-z0-9/]+$"),
+    "process_id": re.compile(r"^\d{1,4}$"),
+    "area_id": re.compile(r"^\d{1,4}$"),
+    "acl_number": re.compile(r"^\d{1,5}$"),
+    "wrong_vlan": re.compile(r"^\d{1,4}$"),
+    "correct_vlan": re.compile(r"^\d{1,4}$"),
+    "dest_network": re.compile(r"^\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}$"),
+    "dest_mask": re.compile(r"^\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}$"),
+    "blackhole_nexthop": re.compile(r"^\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}$"),
+    "correct_nexthop": re.compile(r"^\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}$"),
+    "wrong_mtu": re.compile(r"^\d{3,5}$"),
+    "correct_mtu": re.compile(r"^\d{3,5}$"),
+    "wrong_dns": re.compile(r"^\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}$"),
+    "correct_dns": re.compile(r"^\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}$"),
+}
+
+
+class FaultItem(BaseModel):
+    """单个故障注入项，带严格输入校验"""
+    device_id: int
+    fault_type: str
+    config: Optional[dict] = None
+
+    @field_validator("fault_type")
+    @classmethod
+    def validate_fault_type(cls, v: str) -> str:
+        from modules.training.models import FaultType
+        valid = {ft.value for ft in FaultType}
+        if v not in valid:
+            raise ValueError(f"无效的故障类型: {v}，可选: {', '.join(sorted(valid))}")
+        return v
+
+    @field_validator("config")
+    @classmethod
+    def validate_config(cls, v: dict | None) -> dict | None:
+        if v is None:
+            return v
+        for key, value in v.items():
+            if not isinstance(value, str):
+                raise ValueError(f"配置值必须是字符串: {key}")
+            if len(value) > 64:
+                raise ValueError(f"配置值过长(最大64字符): {key}")
+            if "\n" in value or "\r" in value:
+                raise ValueError(f"配置值不能包含换行符: {key}")
+            pattern = _FAULT_VALUE_PATTERNS.get(key)
+            if pattern and not pattern.match(value):
+                raise ValueError(f"配置值格式无效: {key}={value}")
+        return v
+
+
 class FaultInjectRequest(BaseModel):
-    session_id: int
-    fault_scenario: list
+    fault_scenario: List[FaultItem]
 
 
 class ScoreRequest(BaseModel):
     session_id: int
+
+
+class OperationLogCreate(BaseModel):
+    session_id: int
+    lab_id: int
+    action: str
+    target_device: Optional[str] = None
+    command: Optional[str] = None
+    result: Optional[str] = None
+    success: Optional[bool] = True
+    meta: Optional[dict] = None
+
+
+class SandboxStartRequest(BaseModel):
+    lab_id: int
+    fault_types: Optional[List[str]] = None
+
+
+class LabResponse(BaseModel):
+    model_config = {"from_attributes": True}
+
+    id: int
+    title: str
+    description: Optional[str]
+    topology_id: int
+    instructor_id: int
+    status: str
+    objectives: Optional[list]
+    scoring_rules: Optional[dict]
+    time_limit_minutes: int
+    is_sandbox: bool
+    created_at: Optional[str]
+
+
+class SessionResponse(BaseModel):
+    model_config = {"from_attributes": True}
+
+    id: int
+    lab_id: int
+    trainee_id: int
+    status: str
+    score: Optional[float]
+    score_detail: Optional[dict]
+    passed: Optional[bool]
+    started_at: Optional[str]
+    completed_at: Optional[str]
+    time_spent_seconds: Optional[int]

@@ -14,13 +14,13 @@ class LabStatus(str, enum.Enum):
 
 
 class FaultType(str, enum.Enum):
-    INTERFACE_DOWN = "interface_down"
-    WRONG_IP = "wrong_ip"
-    OSPF_MISMATCH = "ospf_mismatch"
+    INTERFACE_SHUTDOWN = "interface_shutdown"
+    OSPF_NEIGHBOR_DOWN = "ospf_neighbor_down"
+    VLAN_MISMATCH = "vlan_mismatch"
     ACL_BLOCK = "acl_block"
-    VLAN_ERROR = "vlan_error"
-    ROUTE_MISSING = "route_missing"
-    CUSTOM = "custom"
+    ROUTE_BLACKHOLE = "route_blackhole"
+    MTU_MISMATCH = "mtu_mismatch"
+    DNS_FAULT = "dns_fault"
 
 
 class TrainingLab(Base):
@@ -35,11 +35,14 @@ class TrainingLab(Base):
     status = Column(SAEnum(LabStatus), default=LabStatus.DRAFT)
     objectives = Column(JSON, nullable=True)
     scoring_rules = Column(JSON, nullable=True)
+    time_limit_minutes = Column(Integer, default=60)
+    is_sandbox = Column(Boolean, default=False, nullable=False)
     created_at = Column(DateTime, default=datetime.utcnow)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
     topology = relationship("Topology")
     sessions = relationship("TrainingSession", back_populates="lab")
+    operation_logs = relationship("OperationLog", back_populates="lab")
 
 
 class TrainingSession(Base):
@@ -60,6 +63,8 @@ class TrainingSession(Base):
     created_at = Column(DateTime, default=datetime.utcnow)
 
     lab = relationship("TrainingLab", back_populates="sessions")
+    faults = relationship("FaultInjection", back_populates="session")
+    operation_logs = relationship("OperationLog", back_populates="session")
 
 
 class FaultInjection(Base):
@@ -75,3 +80,25 @@ class FaultInjection(Base):
     injected_at = Column(DateTime, default=datetime.utcnow)
     resolved_at = Column(DateTime, nullable=True)
     resolved_correctly = Column(Boolean, nullable=True)
+
+    session = relationship("TrainingSession", back_populates="faults")
+
+
+class OperationLog(Base):
+    """JSON Lines格式操作日志"""
+    __tablename__ = "operation_log"
+    __table_args__ = (Index("ix_oplog_session", "session_id"),)
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    session_id = Column(Integer, ForeignKey("training_session.id"), nullable=False)
+    lab_id = Column(Integer, ForeignKey("training_lab.id"), nullable=False)
+    timestamp = Column(DateTime, default=datetime.utcnow, nullable=False)
+    action = Column(String(64), nullable=False)
+    target_device = Column(String(128), nullable=True)
+    command = Column(Text, nullable=True)
+    result = Column(Text, nullable=True)
+    success = Column(Boolean, default=True)
+    meta = Column(JSON, nullable=True)
+
+    session = relationship("TrainingSession", back_populates="operation_logs")
+    lab = relationship("TrainingLab", back_populates="operation_logs")

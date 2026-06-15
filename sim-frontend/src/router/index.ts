@@ -16,6 +16,7 @@ const routes = [
       { path: 'config-versions', name: '配置版本', component: () => import('../views/deploy/ConfigVersionView.vue') },
       { path: 'monitor', name: '监控大盘', component: () => import('../views/monitor/MonitorDashboardView.vue') },
       { path: 'alarms', name: '告警管理', component: () => import('../views/monitor/AlarmView.vue') },
+      { path: 'training', name: '实训考核', component: () => import('../views/training/TrainingLabView.vue') },
     ]
   }
 ]

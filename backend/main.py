@@ -47,7 +47,7 @@ from modules.auth.models import User, AuditLog
 from modules.device.models import Device, Topology, TopologyLink
 from modules.deploy.models import DeployTask, ConfigTemplate, ConfigVersion
 from modules.monitor.models import MetricRecord, Alarm
-from modules.training.models import TrainingLab, TrainingSession, FaultInjection
+from modules.training.models import TrainingLab, TrainingSession, FaultInjection, OperationLog
 from modules.ai_text.models import AILog
 
 # 注册路由
