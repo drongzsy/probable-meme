@@ -6,6 +6,11 @@ import enum
 from core.database import Base
 
 
+class AggLevel(str, enum.Enum):
+    HOURLY = "hourly"
+    DAILY = "daily"
+
+
 class MetricType(str, enum.Enum):
     CPU_USAGE = "cpu_usage"
     MEMORY_USAGE = "memory_usage"
@@ -40,6 +45,27 @@ class MetricRecord(Base):
     collected_at = Column(DateTime, nullable=False, default=datetime.utcnow)
 
     device = relationship("Device", back_populates="metric_records")
+
+
+class MetricAggregated(Base):
+    __tablename__ = "metric_aggregated"
+    __table_args__ = (
+        Index("ix_agg_device_metric_time", "device_id", "metric_type", "agg_level", "period_start"),
+        Index("ix_agg_period", "agg_level", "period_start"),
+    )
+
+    id = Column(BigInteger, primary_key=True, autoincrement=True)
+    device_id = Column(Integer, ForeignKey("device.id"), nullable=False)
+    metric_type = Column(SAEnum(MetricType, values_callable=lambda x: [e.value for e in x]), nullable=False)
+    agg_level = Column(SAEnum(AggLevel, values_callable=lambda x: [e.value for e in x]), nullable=False)
+    period_start = Column(DateTime, nullable=False)
+    period_end = Column(DateTime, nullable=False)
+    min_value = Column(Float, nullable=False)
+    max_value = Column(Float, nullable=False)
+    avg_value = Column(Float, nullable=False)
+    sample_count = Column(Integer, nullable=False)
+    unit = Column(String(32), nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow)
 
 
 class Alarm(Base):

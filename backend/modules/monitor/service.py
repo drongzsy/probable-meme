@@ -1,13 +1,13 @@
 """监控模块服务 - SSH采集"""
 import asyncio
 import re
-from datetime import datetime
-from sqlalchemy import select
+from datetime import datetime, timedelta
+from sqlalchemy import select, func, delete
 from sqlalchemy.ext.asyncio import AsyncSession
 from core.config import get_settings
 from core.retry_engine import RetryEngine
 from core.logger import get_logger
-from modules.monitor.models import MetricRecord, MetricType, Alarm, AlarmStatus
+from modules.monitor.models import MetricRecord, MetricType, Alarm, AlarmStatus, MetricAggregated, AggLevel
 from modules.device.models import Device, DeviceStatus
 from modules.device.service import DeviceService
 
@@ -292,3 +292,116 @@ class AlarmService:
         alarm.closed_at = datetime.utcnow()
         await db.commit()
         return alarm
+
+
+class MetricAggregator:
+    def __init__(self, db: AsyncSession):
+        self.db = db
+        self.settings = get_settings()
+
+    async def aggregate_hourly(self, target_hour: datetime | None = None) -> int:
+        if target_hour is None:
+            target_hour = datetime.utcnow().replace(minute=0, second=0, microsecond=0)
+        period_start = target_hour
+        period_end = target_hour.replace(minute=59, second=59)
+
+        result = await self.db.execute(
+            select(
+                MetricRecord.device_id,
+                MetricRecord.metric_type,
+                func.min(MetricRecord.value).label("min_v"),
+                func.max(MetricRecord.value).label("max_v"),
+                func.avg(MetricRecord.value).label("avg_v"),
+                func.count(MetricRecord.id).label("cnt"),
+            ).where(
+                MetricRecord.collected_at >= period_start,
+                MetricRecord.collected_at <= period_end,
+            ).group_by(MetricRecord.device_id, MetricRecord.metric_type)
+        )
+        rows = result.all()
+        created = 0
+        for row in rows:
+            agg = MetricAggregated(
+                device_id=row.device_id,
+                metric_type=row.metric_type,
+                agg_level=AggLevel.HOURLY,
+                period_start=period_start,
+                period_end=period_end,
+                min_value=round(row.min_v, 2),
+                max_value=round(row.max_v, 2),
+                avg_value=round(float(row.avg_v), 2),
+                sample_count=row.cnt,
+            )
+            self.db.add(agg)
+            created += 1
+        if created:
+            await self.db.commit()
+        logger.info("hourly_aggregation_complete", period=period_start.isoformat(), records=created)
+        return created
+
+    async def aggregate_daily(self, target_date: datetime | None = None) -> int:
+        if target_date is None:
+            target_date = datetime.utcnow().replace(hour=0, minute=0, second=0, microsecond=0)
+        period_start = target_date
+        period_end = target_date.replace(hour=23, minute=59, second=59)
+
+        result = await self.db.execute(
+            select(
+                MetricAggregated.device_id,
+                MetricAggregated.metric_type,
+                func.min(MetricAggregated.min_value).label("min_v"),
+                func.max(MetricAggregated.max_value).label("max_v"),
+                func.avg(MetricAggregated.avg_value).label("avg_v"),
+                func.sum(MetricAggregated.sample_count).label("cnt"),
+            ).where(
+                MetricAggregated.agg_level == AggLevel.HOURLY,
+                MetricAggregated.period_start >= period_start,
+                MetricAggregated.period_start <= period_end,
+            ).group_by(MetricAggregated.device_id, MetricAggregated.metric_type)
+        )
+        rows = result.all()
+        created = 0
+        for row in rows:
+            agg = MetricAggregated(
+                device_id=row.device_id,
+                metric_type=row.metric_type,
+                agg_level=AggLevel.DAILY,
+                period_start=period_start,
+                period_end=period_end,
+                min_value=round(row.min_v, 2),
+                max_value=round(row.max_v, 2),
+                avg_value=round(float(row.avg_v), 2),
+                sample_count=row.cnt,
+            )
+            self.db.add(agg)
+            created += 1
+        if created:
+            await self.db.commit()
+        logger.info("daily_aggregation_complete", period=period_start.isoformat(), records=created)
+        return created
+
+    async def cleanup_old_records(self) -> dict:
+        retention_days = self.settings.monitor_retention_days
+        now = datetime.utcnow()
+        raw_cutoff = now - timedelta(days=retention_days)
+        agg_cutoff = now - timedelta(days=retention_days * 2)
+
+        raw_result = await self.db.execute(
+            delete(MetricRecord).where(MetricRecord.collected_at < raw_cutoff)
+        )
+        raw_deleted = raw_result.rowcount
+
+        agg_result = await self.db.execute(
+            delete(MetricAggregated).where(MetricAggregated.created_at < agg_cutoff)
+        )
+        agg_deleted = agg_result.rowcount
+
+        await self.db.commit()
+        logger.info(
+            "data_cleanup_complete",
+            raw_deleted=raw_deleted,
+            agg_deleted=agg_deleted,
+            raw_cutoff=raw_cutoff.isoformat(),
+            agg_cutoff=agg_cutoff.isoformat(),
+        )
+        return {"raw_deleted": raw_deleted, "agg_deleted": agg_deleted}
