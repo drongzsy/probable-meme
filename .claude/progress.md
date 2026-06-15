@@ -57,6 +57,15 @@
 - [x] backend/modules/ai_text/router.py（8个端点：generate-cli/review-config/ask/stream/knowledge CRUD）
 - [x] 所有模块import验证通过
 
+### P2-D2 AI配置生成与日志（2026-06-15）
+- [x] AI配置生成闭环：NL→LLM生成CLI→VRP四层校验→预览→人工确认（generate_and_validate方法）
+- [x] AI交互日志：日志查询（分页+按类型过滤）、反馈设置（good/bad）
+- [x] 新增Schema：GenerateValidateRequest/Response、FeedbackRequest、AILogResponse/AILogListResponse
+- [x] 新增端点：POST /ai/generate-and-validate、GET /ai/logs、POST /ai/logs/{id}/feedback
+- [x] AI准确率评估脚本：scripts/ai_accuracy_eval.py（3型号×20场景=60用例，静态+实时两种模式）
+- [x] 测试：tests/test_ai_text/test_llm_service.py（17个测试全部通过）
+- [x] 所有模块import验证通过
+
 ### 待完成
 - [ ] Ollama安装+模型下载（需要网络稳定）
 - [ ] AI功能联调测试

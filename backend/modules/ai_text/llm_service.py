@@ -2,11 +2,13 @@
 import json
 import re
 import time
-from typing import AsyncIterator, Optional
+from typing import AsyncIterator, Optional, List
+from sqlalchemy import select, func
 from sqlalchemy.ext.asyncio import AsyncSession
 from core.llm_provider import create_llm_provider, LLMProvider
 from core.logger import get_logger
 from modules.ai_text.models import AILog
+from modules.deploy.vrp_validator import VRPValidator
 
 logger = get_logger("ai")
 
@@ -32,6 +34,7 @@ class LLMService:
         self.provider: LLMProvider = create_llm_provider()
         self.db = db
         self.user_id = user_id
+        self.validator = VRPValidator()
 
     async def _log_request(
         self,
@@ -39,10 +42,10 @@ class LLMService:
         prompt: str,
         response: str,
         start_time: float,
-    ) -> None:
-        """记录AI请求日志"""
+    ) -> Optional[int]:
+        """记录AI请求日志，返回日志ID"""
         if not self.db or not self.user_id:
-            return
+            return None
         latency_ms = int((time.time() - start_time) * 1000)
         log_entry = AILog(
             user_id=self.user_id,
@@ -54,6 +57,8 @@ class LLMService:
         )
         self.db.add(log_entry)
         await self.db.commit()
+        await self.db.refresh(log_entry)
+        return log_entry.id
 
     async def generate_cli_commands(self, natural_language: str, device_model: str = None) -> dict:
         """自然语言转CLI命令"""
@@ -80,6 +85,57 @@ class LLMService:
             result = {"commands": [], "explanation": response, "warnings": ["LLM输出格式异常，请重试"]}
 
         await self._log_request("generate_cli", natural_language, json.dumps(result, ensure_ascii=False), start)
+        return result
+
+    async def generate_and_validate(
+        self, natural_language: str, device_model: str = "NE40E",
+    ) -> dict:
+        """配置生成闭环：自然语言→LLM生成CLI→VRP四层校验→返回预览"""
+        start = time.time()
+
+        # Step 1: LLM生成CLI命令
+        cli_result = await self.generate_cli_commands(natural_language, device_model)
+        commands = cli_result.get("commands", [])
+
+        # Step 2: 安全过滤（已在generate_cli_commands中处理，这里再做一次兜底）
+        safe_commands = []
+        warnings = list(cli_result.get("warnings", []))
+        for cmd in commands:
+            blocked = False
+            for pattern in self.SAFETY_FILTERS:
+                if re.search(pattern, cmd, re.IGNORECASE):
+                    warnings.append(f"高危命令已拦截: {cmd}")
+                    blocked = True
+                    break
+            if not blocked:
+                safe_commands.append(cmd)
+
+        # Step 3: VRP四层校验
+        config_text = "\n".join(safe_commands)
+        validation_results = self.validator.validate(config_text, device_model)
+
+        # Step 4: 高危命令检测
+        high_risk = VRPValidator.check_high_risk_commands(config_text)
+
+        # 判断是否全部通过
+        all_passed = all(r["passed"] for r in validation_results) and len(high_risk) == 0
+
+        # 记录日志
+        result = {
+            "commands": safe_commands,
+            "explanation": cli_result.get("explanation", ""),
+            "warnings": warnings,
+            "validation_results": validation_results,
+            "all_passed": all_passed,
+            "high_risk_commands": high_risk,
+        }
+
+        await self._log_request(
+            "generate_validate",
+            natural_language,
+            json.dumps(result, ensure_ascii=False),
+            start,
+        )
         return result
 
     async def review_config(self, config_text: str, device_model: str = None) -> dict:
@@ -122,3 +178,53 @@ class LLMService:
         """流式响应"""
         async for chunk in self.provider.stream(prompt, system=self.SYSTEM_PROMPT):
             yield chunk
+
+    async def set_feedback(self, log_id: int, feedback: str) -> bool:
+        """设置AI交互反馈"""
+        if not self.db:
+            return False
+        result = await self.db.execute(select(AILog).where(AILog.id == log_id))
+        log_entry = result.scalar_one_or_none()
+        if not log_entry:
+            return False
+        log_entry.feedback = feedback
+        await self.db.commit()
+        return True
+
+    async def get_logs(
+        self,
+        page: int = 1,
+        page_size: int = 20,
+        request_type: Optional[str] = None,
+    ) -> dict:
+        """查询AI交互日志"""
+        if not self.db:
+            return {"items": [], "total": 0, "page": page, "page_size": page_size}
+
+        query = select(AILog)
+        count_query = select(func.count(AILog.id))
+
+        if request_type:
+            query = query.where(AILog.request_type == request_type)
+            count_query = count_query.where(AILog.request_type == request_type)
+
+        if self.user_id:
+            query = query.where(AILog.user_id == self.user_id)
+            count_query = count_query.where(AILog.user_id == self.user_id)
+
+        # 总数
+        total_result = await self.db.execute(count_query)
+        total = total_result.scalar()
+
+        # 分页
+        query = query.order_by(AILog.created_at.desc())
+        query = query.offset((page - 1) * page_size).limit(page_size)
+        result = await self.db.execute(query)
+        items = result.scalars().all()
+
+        return {
+            "items": items,
+            "total": total,
+            "page": page,
+            "page_size": page_size,
+        }

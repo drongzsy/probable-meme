@@ -1,10 +1,14 @@
 """AI模块路由"""
-from fastapi import APIRouter, Depends, HTTPException, UploadFile, File
+from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Query
 from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 from core.database import get_async_session
 from core.dependencies import get_current_user
-from modules.ai_text.schemas import CLIRequest, CLIResponse, ReviewRequest, ReviewResponse, AskRequest
+from modules.ai_text.schemas import (
+    CLIRequest, CLIResponse, ReviewRequest, ReviewResponse, AskRequest,
+    GenerateValidateRequest, GenerateValidateResponse,
+    FeedbackRequest, AILogResponse, AILogListResponse,
+)
 from modules.ai_text.llm_service import LLMService
 from modules.ai_text.rag_client import RAGWebUIClient
 
@@ -26,6 +30,20 @@ async def generate_cli(
     try:
         service = _get_service(db, current_user)
         return await service.generate_cli_commands(data.natural_language, data.device_model)
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.post("/generate-and-validate", response_model=GenerateValidateResponse)
+async def generate_and_validate(
+    data: GenerateValidateRequest,
+    db: AsyncSession = Depends(get_async_session),
+    current_user: dict = Depends(get_current_user),
+):
+    """配置生成闭环：自然语言→LLM生成→VRP四层校验→预览"""
+    try:
+        service = _get_service(db, current_user)
+        return await service.generate_and_validate(data.natural_language, data.device_model)
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
@@ -76,6 +94,44 @@ async def stream_response(request_id: str, current_user: dict = Depends(get_curr
             yield f"data: {chunk}\n\n"
 
     return StreamingResponse(generate(), media_type="text/event-stream")
+
+
+@router.get("/logs", response_model=AILogListResponse)
+async def get_ai_logs(
+    page: int = Query(1, ge=1),
+    page_size: int = Query(20, ge=1, le=100),
+    request_type: str = Query(None),
+    db: AsyncSession = Depends(get_async_session),
+    current_user: dict = Depends(get_current_user),
+):
+    """查询AI交互日志"""
+    try:
+        service = _get_service(db, current_user)
+        return await service.get_logs(page, page_size, request_type)
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.post("/logs/{log_id}/feedback")
+async def set_feedback(
+    log_id: int,
+    data: FeedbackRequest,
+    db: AsyncSession = Depends(get_async_session),
+    current_user: dict = Depends(get_current_user),
+):
+    """设置AI交互反馈"""
+    if data.feedback not in ("good", "bad"):
+        raise HTTPException(status_code=400, detail="feedback必须为good或bad")
+    try:
+        service = _get_service(db, current_user)
+        success = await service.set_feedback(log_id, data.feedback)
+        if not success:
+            raise HTTPException(status_code=404, detail="日志不存在")
+        return {"message": "反馈已记录"}
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
 
 
 @router.post("/knowledge/upload")

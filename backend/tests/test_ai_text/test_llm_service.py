@@ -1,0 +1,245 @@
+"""LLMService单元测试"""
+import json
+import pytest
+from unittest.mock import AsyncMock, MagicMock, patch, PropertyMock
+
+
+class TestLLMServiceGenerateCLI:
+    """测试 generate_cli_commands"""
+
+    @pytest.mark.asyncio
+    @patch("modules.ai_text.llm_service.create_llm_provider")
+    async def test_generate_cli_basic(self, mock_factory, mock_db):
+        """基本CLI生成测试"""
+        provider = AsyncMock()
+        provider.__class__.__name__ = "MockProvider"
+        provider.generate.return_value = json.dumps({
+            "commands": ["sysname CoreRouter01"],
+            "explanation": "修改主机名",
+            "warnings": [],
+        })
+        mock_factory.return_value = provider
+
+        from modules.ai_text.llm_service import LLMService
+        service = LLMService(db=mock_db, user_id=1)
+        result = await service.generate_cli_commands("把设备主机名改为CoreRouter01")
+
+        assert "commands" in result
+        assert "sysname CoreRouter01" in result["commands"]
+        assert result["explanation"] == "修改主机名"
+
+    @pytest.mark.asyncio
+    @patch("modules.ai_text.llm_service.create_llm_provider")
+    async def test_generate_cli_safety_filter(self, mock_factory, mock_db):
+        """安全过滤测试：拦截危险命令"""
+        provider = AsyncMock()
+        provider.__class__.__name__ = "MockProvider"
+        provider.generate.return_value = json.dumps({
+            "commands": ["sysname TestDevice", "format flash:"],
+            "explanation": "测试",
+            "warnings": [],
+        })
+        mock_factory.return_value = provider
+
+        from modules.ai_text.llm_service import LLMService
+        service = LLMService(db=mock_db, user_id=1)
+        result = await service.generate_cli_commands("格式化flash")
+
+        # format flash应被拦截
+        assert "format flash:" not in result["commands"]
+        assert any("拦截" in w for w in result["warnings"])
+
+    @pytest.mark.asyncio
+    @patch("modules.ai_text.llm_service.create_llm_provider")
+    async def test_generate_cli_json_parse_error(self, mock_factory, mock_db):
+        """LLM返回非法JSON时的降级处理"""
+        provider = AsyncMock()
+        provider.__class__.__name__ = "MockProvider"
+        provider.generate.return_value = "这不是JSON格式的回复"
+        mock_factory.return_value = provider
+
+        from modules.ai_text.llm_service import LLMService
+        service = LLMService(db=mock_db, user_id=1)
+        result = await service.generate_cli_commands("测试")
+
+        assert result["commands"] == []
+        assert "格式异常" in result["warnings"][0]
+
+
+class TestLLMServiceGenerateAndValidate:
+    """测试 generate_and_validate 闭环"""
+
+    @pytest.mark.asyncio
+    @patch("modules.ai_text.llm_service.create_llm_provider")
+    async def test_generate_and_validate_basic(self, mock_factory, mock_db):
+        """基本闭环测试：生成+校验"""
+        provider = AsyncMock()
+        provider.__class__.__name__ = "MockProvider"
+        provider.generate.return_value = json.dumps({
+            "commands": ["sysname CoreRouter01"],
+            "explanation": "修改主机名",
+            "warnings": [],
+        })
+        mock_factory.return_value = provider
+
+        from modules.ai_text.llm_service import LLMService
+        service = LLMService(db=mock_db, user_id=1)
+        result = await service.generate_and_validate("把设备主机名改为CoreRouter01", "NE40E")
+
+        assert "commands" in result
+        assert "validation_results" in result
+        assert "all_passed" in result
+        assert "high_risk_commands" in result
+        assert result["all_passed"] is True
+
+    @pytest.mark.asyncio
+    @patch("modules.ai_text.llm_service.create_llm_provider")
+    async def test_generate_and_validate_with_warnings(self, mock_factory, mock_db):
+        """校验失败场景：命令参数不合法"""
+        provider = AsyncMock()
+        provider.__class__.__name__ = "MockProvider"
+        provider.generate.return_value = json.dumps({
+            "commands": ["ip address not-an-ip"],
+            "explanation": "测试",
+            "warnings": [],
+        })
+        mock_factory.return_value = provider
+
+        from modules.ai_text.llm_service import LLMService
+        service = LLMService(db=mock_db, user_id=1)
+        result = await service.generate_and_validate("配置IP地址", "NE40E")
+
+        # L1校验会失败（ip address需要在interface视图下）
+        assert result["all_passed"] is False
+
+    @pytest.mark.asyncio
+    @patch("modules.ai_text.llm_service.create_llm_provider")
+    async def test_generate_and_validate_high_risk_blocked(self, mock_factory, mock_db):
+        """高危命令拦截测试"""
+        provider = AsyncMock()
+        provider.__class__.__name__ = "MockProvider"
+        provider.generate.return_value = json.dumps({
+            "commands": ["reset saved-configuration"],
+            "explanation": "重置配置",
+            "warnings": [],
+        })
+        mock_factory.return_value = provider
+
+        from modules.ai_text.llm_service import LLMService
+        service = LLMService(db=mock_db, user_id=1)
+        result = await service.generate_and_validate("重置配置", "NE40E")
+
+        # 高危命令应被检测
+        assert len(result["high_risk_commands"]) > 0
+        assert result["all_passed"] is False
+
+
+class TestLLMServiceLogs:
+    """测试日志查询和反馈"""
+
+    @pytest.mark.asyncio
+    @patch("modules.ai_text.llm_service.create_llm_provider")
+    async def test_set_feedback(self, mock_factory, mock_db):
+        """设置反馈测试"""
+        provider = AsyncMock()
+        provider.__class__.__name__ = "MockProvider"
+        mock_factory.return_value = provider
+
+        # 模拟数据库查询返回
+        mock_log = MagicMock()
+        mock_log.feedback = None
+        mock_result = MagicMock()
+        mock_result.scalar_one_or_none.return_value = mock_log
+        mock_db.execute.return_value = mock_result
+
+        from modules.ai_text.llm_service import LLMService
+        service = LLMService(db=mock_db, user_id=1)
+        success = await service.set_feedback(1, "good")
+
+        assert success is True
+        assert mock_log.feedback == "good"
+
+    @pytest.mark.asyncio
+    @patch("modules.ai_text.llm_service.create_llm_provider")
+    async def test_set_feedback_not_found(self, mock_factory, mock_db):
+        """设置反馈 - 日志不存在"""
+        provider = AsyncMock()
+        provider.__class__.__name__ = "MockProvider"
+        mock_factory.return_value = provider
+
+        mock_result = MagicMock()
+        mock_result.scalar_one_or_none.return_value = None
+        mock_db.execute.return_value = mock_result
+
+        from modules.ai_text.llm_service import LLMService
+        service = LLMService(db=mock_db, user_id=1)
+        success = await service.set_feedback(999, "bad")
+
+        assert success is False
+
+    @pytest.mark.asyncio
+    @patch("modules.ai_text.llm_service.create_llm_provider")
+    async def test_get_logs(self, mock_factory, mock_db):
+        """查询日志测试"""
+        provider = AsyncMock()
+        provider.__class__.__name__ = "MockProvider"
+        mock_factory.return_value = provider
+
+        # 模拟count查询
+        count_result = MagicMock()
+        count_result.scalar.return_value = 5
+        # 模拟items查询
+        items_result = MagicMock()
+        items_result.scalars.return_value.all.return_value = []
+
+        mock_db.execute.side_effect = [count_result, items_result]
+
+        from modules.ai_text.llm_service import LLMService
+        service = LLMService(db=mock_db, user_id=1)
+        result = await service.get_logs(page=1, page_size=20)
+
+        assert "items" in result
+        assert "total" in result
+        assert result["total"] == 5
+
+
+class TestModuleImports:
+    """测试所有模块可正常import"""
+
+    def test_import_llm_provider(self):
+        from core.llm_provider import LLMProvider, OllamaProvider, OpenAICompatibleProvider, FallbackProvider, create_llm_provider
+        assert LLMProvider is not None
+
+    def test_import_llm_service(self):
+        from modules.ai_text.llm_service import LLMService
+        assert LLMService is not None
+
+    def test_import_models(self):
+        from modules.ai_text.models import AILog
+        assert AILog.__tablename__ == "ai_log"
+
+    def test_import_schemas(self):
+        from modules.ai_text.schemas import (
+            CLIRequest, CLIResponse, ReviewRequest, ReviewResponse,
+            GenerateValidateRequest, GenerateValidateResponse,
+            FeedbackRequest, AILogResponse, AILogListResponse,
+        )
+        assert GenerateValidateRequest is not None
+        assert GenerateValidateResponse is not None
+
+    def test_import_router(self):
+        from modules.ai_text.router import router
+        assert router.prefix == "/ai"
+
+    def test_import_rag_client(self):
+        from modules.ai_text.rag_client import RAGWebUIClient
+        assert RAGWebUIClient is not None
+
+    def test_import_vrp_validator(self):
+        from modules.deploy.vrp_validator import VRPValidator
+        assert VRPValidator is not None
+
+    def test_import_eval_script(self):
+        from scripts.ai_accuracy_eval import SCENARIOS, DEVICE_MODELS, run_static_eval
+        assert len(SCENARIOS) == 20
+        assert len(DEVICE_MODELS) == 3
