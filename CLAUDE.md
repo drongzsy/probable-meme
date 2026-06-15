@@ -16,9 +16,7 @@ D:\IP仿真工作台项目
 - SimAdapter适配层以SSHAdapter为主实现
 - 监控采集使用SSH命令（display cpu-usage/memory-usage/interface brief）
 - 管理子网：192.168.100.0/24
-- 交换机密码：__REDACTED_DEVICE_PASSWORD__
-- 路由器密码：__REDACTED_DEVICE_PASSWORD__
-- 用户名：Rfvbgt#123
+- 设备凭据：通过 .env 配置（DEVICE_USERNAME / DEVICE_PASSWORD）
 
 ## 知识库架构：双层架构（方案B）
 - RAG Web UI独立部署，负责文档管理、向量化、语义检索

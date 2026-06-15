@@ -17,9 +17,9 @@ async def login(data: UserLogin, db: AsyncSession = Depends(get_async_session)):
     except ValueError as e:
         raise HTTPException(status_code=401, detail=str(e))
     except Exception as e:
-        import traceback
-        traceback.print_exc()
-        raise HTTPException(status_code=500, detail=str(e))
+        import logging
+        logging.getLogger("auth").error("login_error", exc_info=True)
+        raise HTTPException(status_code=500, detail="登录失败，请稍后重试")
 
 
 @router.post("/users", response_model=UserResponse)

@@ -1,6 +1,6 @@
 # 开发进度追踪
 
-## 当前阶段：P3配置下发引擎完成，准备P3-D2
+## 当前阶段：P3-M 里程碑验收通过（M3）
 ## 项目路径：D:\IP仿真工作台项目
 ## 最后更新：2026-06-15
 
@@ -75,6 +75,38 @@
 - [x] backend/modules/deploy/schemas.py（DeployRequest/Response/TemplateCreate/Response，已有）
 - [x] 代码审查：修复CRITICAL（凭证文件权限）+ HIGH（inventory注入/TimeoutError/日志脱敏/硬编码密码）
 - [x] 测试：55个测试全部通过（VRP校验26+Ansible执行21+Models 4+集成4）
+
+### P3-M 里程碑验收（2026-06-15）
+**验收结果：通过**
+
+**测试结果：177 passed, 0 failed**
+- deploy模块：VRP校验26 + Ansible执行21 + ConfigTemplate 20 + ConfigVerifier 14 + Transaction 14 + Models 4 = 99 tests
+- monitor模块：Parsers 12 + AlarmService 11 + Aggregator 8 = 31 tests
+- AI模块：LLM Service 19 + RAG Client 17 + Imports 9 = 45 tests
+- 其他：2 tests
+
+**ECC+superpowers代码审查修复：**
+- [x] CRITICAL：修复version_number=1硬编码→使用_next_version_number递增（service.py）
+- [x] CRITICAL：/deploy/validate端点添加Pydantic验证（ConfigValidateRequest）
+- [x] HIGH：Ansible模块参数添加白名单校验（ALLOWED_MODULES）
+- [x] HIGH：去重告警评估逻辑（MetricCollector._evaluate_alarm→AlarmService.evaluate_and_alarm）
+- [x] HIGH：修复auth错误响应泄露内部异常（返回通用错误消息）
+- [x] CRITICAL：移除CLAUDE.md中硬编码设备凭据
+
+**安全审查发现（待后续修复）：**
+- C1: Fernet加密未配置（.env fernet_key为空）→ 设备密码明文存储
+- C2: JWT密钥为占位符 → 需生成强密钥
+- C4: SSH主机密钥验证禁用 → 实验室环境可接受
+- H2: Deploy端点缺少RBAC → 需添加role检查
+- H3: 登录端点无限速 → 需添加rate limiting
+
+**验收清单：**
+- [x] 配置下发全流程可用（VRP校验+事务+双写）
+- [x] 事务回滚正常
+- [x] 监控指标采集正常（SSH方式）
+- [x] 阈值告警正常
+- [x] 配置版本管理可用
+- [x] 单元测试全部通过（177/177）
 
 ### 待完成
 - [ ] Ollama安装+模型下载（需要网络稳定）

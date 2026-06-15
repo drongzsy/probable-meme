@@ -15,7 +15,7 @@ from modules.deploy.models import DeployTask, DeployStatus, ChangeLevel, ConfigT
 from modules.deploy.schemas import (
     DeployRequest, DeployResponse, TemplateCreate, TemplateResponse,
     ConfigVersionResponse, VerifyBatchRequest, TemplateRenderRequest,
-    TemplateValidateRequest,
+    TemplateValidateRequest, ConfigValidateRequest,
 )
 from modules.deploy.vrp_validator import VRPValidator
 from modules.device.models import Device
@@ -92,11 +92,10 @@ async def list_templates(db: AsyncSession = Depends(get_async_session), current_
 
 
 @router.post("/deploy/validate")
-async def validate_config(data: dict, current_user: dict = Depends(get_current_user)):
+async def validate_config(data: ConfigValidateRequest, current_user: dict = Depends(get_current_user)):
     """校验配置内容"""
-    config_content = data.get("config_content", "")
     validator = VRPValidator()
-    results = validator.validate(config_content, "unknown")
+    results = validator.validate(data.config_content, data.device_model)
     failures = [r for r in results if not r["passed"]]
     return {
         "valid": len(failures) == 0,

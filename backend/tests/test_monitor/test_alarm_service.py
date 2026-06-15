@@ -64,8 +64,11 @@ class TestAlarmServiceEvaluate:
 
         alarm = await AlarmService.evaluate_and_alarm(mock_db, mock_device, "cpu_usage", 75.0)
         assert alarm is mock_instance
-        assert mock_instance.severity == "warning"
-        assert mock_instance.status == AlarmStatus.FIRED
+        MockAlarm.assert_called_once_with(
+            device_id=1, alarm_type="cpu_usage_high", severity="warning",
+            message="Router01 cpu_usage = 75.0，超过warning阈值",
+            metric_value=75.0, threshold=70, status=AlarmStatus.FIRED
+        )
 
     @pytest.mark.asyncio
     @patch("modules.monitor.service.Alarm")
@@ -77,7 +80,11 @@ class TestAlarmServiceEvaluate:
 
         alarm = await AlarmService.evaluate_and_alarm(mock_db, mock_device, "cpu_usage", 96.0)
         assert alarm is mock_instance
-        assert mock_instance.severity == "critical"
+        MockAlarm.assert_called_once_with(
+            device_id=1, alarm_type="cpu_usage_high", severity="critical",
+            message="Router01 cpu_usage = 96.0，超过critical阈值",
+            metric_value=96.0, threshold=95, status=AlarmStatus.FIRED
+        )
 
     @pytest.mark.asyncio
     @patch("modules.monitor.service.select")

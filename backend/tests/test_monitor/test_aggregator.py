@@ -2,6 +2,9 @@
 import pytest
 from unittest.mock import AsyncMock, MagicMock, patch
 from datetime import datetime
+# Ensure all ORM relationships resolve for mapper initialization
+from modules.auth.models import User  # noqa: F401
+from modules.deploy.models import ConfigVersion, DeployTask  # noqa: F401
 
 
 @pytest.fixture

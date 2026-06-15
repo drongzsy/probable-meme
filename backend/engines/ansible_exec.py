@@ -11,6 +11,12 @@ logger = get_logger("ansible")
 
 _HOST_RE = re.compile(r"^[a-zA-Z0-9._:/\[\]\-]+$")
 
+# 允许的Ansible模块白名单（防止命令注入）
+ALLOWED_MODULES = frozenset({
+    "command", "shell", "copy", "template", "service",
+    "file", "lineinfile", "replace", "stat", "wait_for",
+})
+
 
 class AnsibleExecutor:
     """Ansible Playbook执行器 - 通过subprocess调用ansible-playbook"""
@@ -77,6 +83,8 @@ class AnsibleExecutor:
         Returns:
             dict: {"success": bool, "output": str, "error": str, "rc": int}
         """
+        if module not in ALLOWED_MODULES:
+            return {"success": False, "output": "", "error": f"不允许的模块: {module}，允许: {sorted(ALLOWED_MODULES)}", "rc": -1}
         try:
             self._write_inventory()
             cmd = self._build_adhoc_command(module, args)

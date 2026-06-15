@@ -86,3 +86,17 @@ class TemplateRenderRequest(BaseModel):
 
 class TemplateValidateRequest(BaseModel):
     content: str
+
+
+class ConfigValidateRequest(BaseModel):
+    config_content: str
+    device_model: Optional[str] = "unknown"
+
+    @field_validator("config_content")
+    @classmethod
+    def validate_config_content(cls, v: str) -> str:
+        if not v.strip():
+            raise ValueError("config_content不能为空")
+        if len(v) > 100_000:
+            raise ValueError("config_content不能超过100KB")
+        return v

@@ -16,6 +16,18 @@ logger = get_logger("deploy")
 
 class DeployService:
     @staticmethod
+    async def _next_version_number(db: AsyncSession, device_id: int) -> int:
+        """获取设备下一个配置版本号"""
+        result = await db.execute(
+            select(ConfigVersion.version_number)
+            .where(ConfigVersion.device_id == device_id)
+            .order_by(ConfigVersion.version_number.desc())
+            .limit(1)
+        )
+        last = result.scalar_one_or_none()
+        return (last or 0) + 1
+
+    @staticmethod
     async def create_deploy_task(db: AsyncSession, device_ids: list, config_content: str, template_id: int = None, change_level: ChangeLevel = ChangeLevel.DAILY, engine: str = "netmiko", operator_id: int = None) -> dict:
         """创建配置下发任务"""
         # 高危命令拦截
@@ -84,8 +96,9 @@ class DeployService:
                 results["success"] += 1
                 results["details"].append({"device_id": device.id, "hostname": device.hostname, "status": "success", "task_id": task.id})
 
-                # 记录配置版本
-                version = ConfigVersion(device_id=device.id, deploy_task_id=task.id, version_number=1, config_snapshot=config_content, change_description=f"批量下发 TX:{transaction_id}", created_by=operator_id)
+                # 记录配置版本（递增版本号）
+                version_number = await DeployService._next_version_number(db, device.id)
+                version = ConfigVersion(device_id=device.id, deploy_task_id=task.id, version_number=version_number, config_snapshot=config_content, change_description=f"批量下发 TX:{transaction_id}", created_by=operator_id)
                 db.add(version)
                 await db.commit()
 

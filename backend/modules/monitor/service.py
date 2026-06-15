@@ -117,49 +117,9 @@ class MetricCollector:
             )
             self.db.add(record)
 
-        # 评估告警（不单独提交）
+        # 评估告警（复用AlarmService统一逻辑，含auto-resolve）
         for metric_type, data in metrics.items():
-            await self._evaluate_alarm(device, metric_type, data["value"])
-
-    async def _evaluate_alarm(self, device: Device, metric_type: str, value: float):
-        thresholds = THRESHOLDS.get(metric_type)
-        if not thresholds:
-            return
-
-        severity = None
-        if value >= thresholds.get("critical", 999):
-            severity = "critical"
-        elif value >= thresholds.get("major", 999):
-            severity = "major"
-        elif value >= thresholds.get("minor", 999):
-            severity = "minor"
-        elif value >= thresholds.get("warning", 999):
-            severity = "warning"
-
-        if severity is None:
-            return
-
-        # 检查已有告警
-        existing = await self.db.execute(
-            select(Alarm).where(
-                Alarm.device_id == device.id,
-                Alarm.alarm_type == f"{metric_type}_high",
-                Alarm.status.in_([AlarmStatus.FIRED, AlarmStatus.ACKNOWLEDGED])
-            )
-        )
-        existing_alarm = existing.scalar_one_or_none()
-
-        if existing_alarm:
-            existing_alarm.severity = severity
-            existing_alarm.metric_value = value
-            existing_alarm.message = f"{device.hostname} {metric_type} = {value}，超过{severity}阈值"
-        else:
-            alarm = Alarm(
-                device_id=device.id, alarm_type=f"{metric_type}_high", severity=severity,
-                message=f"{device.hostname} {metric_type} = {value}，超过{severity}阈值",
-                metric_value=value, threshold=thresholds[severity], status=AlarmStatus.FIRED
-            )
-            self.db.add(alarm)
+            await AlarmService.evaluate_and_alarm(self.db, device, metric_type, data["value"])
 
     @staticmethod
     def _parse_cpu(output: str) -> float | None:
