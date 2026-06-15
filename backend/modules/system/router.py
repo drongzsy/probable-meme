@@ -2,7 +2,7 @@
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 from core.database import get_async_session
-from core.dependencies import require_role
+from core.dependencies import require_role, get_current_user
 from core.config import get_settings
 from modules.system.schemas import (
     SystemConfigCreate, SystemConfigUpdate, SystemConfigResponse,
