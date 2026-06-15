@@ -10,6 +10,8 @@ from core.logger import setup_logging
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    if not settings.jwt_secret_key:
+        raise RuntimeError("jwt_secret_key 环境变量必须设置，不能使用空值")
     setup_logging()
     engine, session_factory = await init_db()
     yield
@@ -22,10 +24,10 @@ app = FastAPI(title=settings.app_name, version=settings.app_version, lifespan=li
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=["http://localhost:5173", "http://localhost:3000", "http://127.0.0.1:5173"],
     allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=["GET", "POST", "PUT", "DELETE", "PATCH"],
+    allow_headers=["Authorization", "Content-Type"],
 )
 
 register_exception_handlers(app)
@@ -46,6 +48,7 @@ from modules.device.models import Device, Topology, TopologyLink
 from modules.deploy.models import DeployTask, ConfigTemplate, ConfigVersion
 from modules.monitor.models import MetricRecord, Alarm
 from modules.training.models import TrainingLab, TrainingSession, FaultInjection
+from modules.ai_text.models import AILog
 
 # 注册路由
 from modules.auth.router import router as auth_router

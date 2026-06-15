@@ -7,6 +7,11 @@
         <el-menu-item index="/topology"><span>拓扑可视化</span></el-menu-item>
         <el-menu-item index="/webssh"><span>WebSSH终端</span></el-menu-item>
         <el-menu-item index="/ai"><span>AI助手</span></el-menu-item>
+        <el-menu-item index="/knowledge"><span>知识库管理</span></el-menu-item>
+        <el-menu-item index="/deploy"><span>配置下发</span></el-menu-item>
+        <el-menu-item index="/config-versions"><span>配置版本</span></el-menu-item>
+        <el-menu-item index="/monitor"><span>监控大盘</span></el-menu-item>
+        <el-menu-item index="/alarms"><span>告警管理</span></el-menu-item>
       </el-menu>
     </el-aside>
     <el-container>

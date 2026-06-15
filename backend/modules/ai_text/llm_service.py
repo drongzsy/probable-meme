@@ -2,9 +2,11 @@
 import json
 import re
 import time
-from typing import AsyncIterator, Optional, List
+from typing import AsyncIterator, Optional
+
 from sqlalchemy import select, func
 from sqlalchemy.ext.asyncio import AsyncSession
+
 from core.llm_provider import create_llm_provider, LLMProvider
 from core.logger import get_logger
 from modules.ai_text.models import AILog
@@ -27,11 +29,19 @@ class LLMService:
 6. 回答要简洁专业，避免冗余"""
 
     SAFETY_FILTERS = [
-        r"rm\s+-rf", r"format\s+flash", r"clear\s+configuration", r"delete\s+/unreserved",
+        r"rm\s+-rf",
+        r"format\s+flash",
+        r"clear\s+configuration",
+        r"delete\s+/unreserved",
     ]
 
-    def __init__(self, db: AsyncSession = None, user_id: int = None):
-        self.provider: LLMProvider = create_llm_provider()
+    def __init__(
+        self,
+        db: Optional[AsyncSession] = None,
+        user_id: Optional[int] = None,
+        provider: Optional[LLMProvider] = None,
+    ):
+        self.provider = provider or create_llm_provider()
         self.db = db
         self.user_id = user_id
         self.validator = VRPValidator()
@@ -46,21 +56,44 @@ class LLMService:
         """记录AI请求日志，返回日志ID"""
         if not self.db or not self.user_id:
             return None
-        latency_ms = int((time.time() - start_time) * 1000)
-        log_entry = AILog(
-            user_id=self.user_id,
-            request_type=request_type,
-            prompt=prompt[:2000],
-            response=response[:5000] if response else None,
-            model_used=self.provider.__class__.__name__,
-            latency_ms=latency_ms,
-        )
-        self.db.add(log_entry)
-        await self.db.commit()
-        await self.db.refresh(log_entry)
-        return log_entry.id
+        try:
+            latency_ms = int((time.time() - start_time) * 1000)
+            log_entry = AILog(
+                user_id=self.user_id,
+                request_type=request_type,
+                prompt=prompt[:2000],
+                response=response[:5000] if response else None,
+                model_used=self.provider.name,
+                latency_ms=latency_ms,
+            )
+            self.db.add(log_entry)
+            await self.db.commit()
+            await self.db.refresh(log_entry)
+            return log_entry.id
+        except Exception as e:
+            logger.error("ai_log_write_failed", error=str(e))
+            return None
 
-    async def generate_cli_commands(self, natural_language: str, device_model: str = None) -> dict:
+    def _filter_dangerous_commands(
+        self, commands: list[str]
+    ) -> tuple[list[str], list[str]]:
+        """过滤危险命令，返回 (安全命令列表, 警告列表)"""
+        safe_commands = []
+        warnings = []
+        for cmd in commands:
+            blocked = False
+            for pattern in self.SAFETY_FILTERS:
+                if re.search(pattern, cmd, re.IGNORECASE):
+                    warnings.append(f"高危命令已拦截: {cmd}")
+                    blocked = True
+                    break
+            if not blocked:
+                safe_commands.append(cmd)
+        return safe_commands, warnings
+
+    async def generate_cli_commands(
+        self, natural_language: str, device_model: Optional[str] = None
+    ) -> dict:
         """自然语言转CLI命令"""
         prompt = f"""请将以下网络运维需求转换为华为VRP CLI命令：
 
@@ -75,20 +108,30 @@ class LLMService:
 
         try:
             result = json.loads(response)
-            for cmd in list(result.get("commands", [])):
-                for pattern in self.SAFETY_FILTERS:
-                    if re.search(pattern, cmd, re.IGNORECASE):
-                        result.setdefault("warnings", []).append(f"高危命令已拦截: {cmd}")
-                        result["commands"].remove(cmd)
-                        break
+            safe_commands, warnings = self._filter_dangerous_commands(
+                result.get("commands", [])
+            )
+            result["commands"] = safe_commands
+            result.setdefault("warnings", []).extend(warnings)
         except json.JSONDecodeError:
-            result = {"commands": [], "explanation": response, "warnings": ["LLM输出格式异常，请重试"]}
+            result = {
+                "commands": [],
+                "explanation": response,
+                "warnings": ["LLM输出格式异常，请重试"],
+            }
 
-        await self._log_request("generate_cli", natural_language, json.dumps(result, ensure_ascii=False), start)
+        await self._log_request(
+            "generate_cli",
+            natural_language,
+            json.dumps(result, ensure_ascii=False),
+            start,
+        )
         return result
 
     async def generate_and_validate(
-        self, natural_language: str, device_model: str = "NE40E",
+        self,
+        natural_language: str,
+        device_model: str = "NE40E",
     ) -> dict:
         """配置生成闭环：自然语言→LLM生成CLI→VRP四层校验→返回预览"""
         start = time.time()
@@ -97,18 +140,9 @@ class LLMService:
         cli_result = await self.generate_cli_commands(natural_language, device_model)
         commands = cli_result.get("commands", [])
 
-        # Step 2: 安全过滤（已在generate_cli_commands中处理，这里再做一次兜底）
-        safe_commands = []
-        warnings = list(cli_result.get("warnings", []))
-        for cmd in commands:
-            blocked = False
-            for pattern in self.SAFETY_FILTERS:
-                if re.search(pattern, cmd, re.IGNORECASE):
-                    warnings.append(f"高危命令已拦截: {cmd}")
-                    blocked = True
-                    break
-            if not blocked:
-                safe_commands.append(cmd)
+        # Step 2: 安全过滤（兜底）
+        safe_commands, warnings = self._filter_dangerous_commands(commands)
+        warnings.extend(cli_result.get("warnings", []))
 
         # Step 3: VRP四层校验
         config_text = "\n".join(safe_commands)
@@ -117,10 +151,10 @@ class LLMService:
         # Step 4: 高危命令检测
         high_risk = VRPValidator.check_high_risk_commands(config_text)
 
-        # 判断是否全部通过
-        all_passed = all(r["passed"] for r in validation_results) and len(high_risk) == 0
+        all_passed = (
+            all(r["passed"] for r in validation_results) and len(high_risk) == 0
+        )
 
-        # 记录日志
         result = {
             "commands": safe_commands,
             "explanation": cli_result.get("explanation", ""),
@@ -138,7 +172,9 @@ class LLMService:
         )
         return result
 
-    async def review_config(self, config_text: str, device_model: str = None) -> dict:
+    async def review_config(
+        self, config_text: str, device_model: Optional[str] = None
+    ) -> dict:
         """配置智能审查"""
         prompt = f"""请审查以下华为VRP设备配置，指出潜在问题和优化建议：
 
@@ -158,10 +194,17 @@ class LLMService:
         except json.JSONDecodeError:
             result = {"issues": [], "summary": response}
 
-        await self._log_request("review_config", config_text[:500], json.dumps(result, ensure_ascii=False), start)
+        await self._log_request(
+            "review_config",
+            config_text[:500],
+            json.dumps(result, ensure_ascii=False),
+            start,
+        )
         return result
 
-    async def ask_knowledge(self, question: str, context_docs: list = None) -> str:
+    async def ask_knowledge(
+        self, question: str, context_docs: Optional[list] = None
+    ) -> str:
         """知识库问答"""
         context = ""
         if context_docs:
@@ -181,11 +224,15 @@ class LLMService:
 
     async def set_feedback(self, log_id: int, feedback: str) -> bool:
         """设置AI交互反馈"""
+        if feedback not in ("good", "bad"):
+            raise ValueError("feedback must be 'good' or 'bad'")
         if not self.db:
             return False
         result = await self.db.execute(select(AILog).where(AILog.id == log_id))
         log_entry = result.scalar_one_or_none()
         if not log_entry:
+            return False
+        if self.user_id and log_entry.user_id != self.user_id:
             return False
         log_entry.feedback = feedback
         await self.db.commit()
@@ -212,11 +259,9 @@ class LLMService:
             query = query.where(AILog.user_id == self.user_id)
             count_query = count_query.where(AILog.user_id == self.user_id)
 
-        # 总数
         total_result = await self.db.execute(count_query)
         total = total_result.scalar()
 
-        # 分页
         query = query.order_by(AILog.created_at.desc())
         query = query.offset((page - 1) * page_size).limit(page_size)
         result = await self.db.execute(query)

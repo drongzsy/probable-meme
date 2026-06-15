@@ -28,7 +28,7 @@ class Settings(BaseSettings):
     minio_secure: bool = False
 
     # JWT
-    jwt_secret_key: str = "CHANGE_ME_IN_PRODUCTION"
+    jwt_secret_key: str = ""
     jwt_algorithm: str = "HS256"
     jwt_expire_minutes: int = 480
 

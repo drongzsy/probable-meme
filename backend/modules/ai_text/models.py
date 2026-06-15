@@ -1,6 +1,8 @@
 """AI模块数据模型"""
+from datetime import datetime, timezone
+
 from sqlalchemy import Column, Integer, String, DateTime, Text, ForeignKey, Index
-from datetime import datetime
+
 from core.database import Base
 
 
@@ -21,4 +23,7 @@ class AILog(Base):
     tokens_output = Column(Integer, nullable=True)
     latency_ms = Column(Integer, nullable=True)
     feedback = Column(String(16), nullable=True)
-    created_at = Column(DateTime, default=datetime.utcnow)
+    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
+
+    def __repr__(self) -> str:
+        return f"<AILog(id={self.id}, type={self.request_type}, user={self.user_id})>"

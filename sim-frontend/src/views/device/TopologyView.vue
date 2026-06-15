@@ -26,15 +26,19 @@ const deviceIdToIndex = ref<Record<string, number>>({})
 const loadTopology = async () => {
   try {
     // 获取拓扑列表
-    const topologies: any = await getTopologies()
+    const topologiesRes: any = await getTopologies()
+    const topologies = topologiesRes.data || []
     if (!topologies.length) return
 
     // 获取第一个拓扑的设备和链路
     const topologyId = topologies[0].id
-    const [devices, links] = await Promise.all([
+    const [devicesRes, linksRes]: any[] = await Promise.all([
       getDevices({ topology_id: topologyId }),
       getTopologyLinks(topologyId)
     ])
+
+    const devices = devicesRes.data || []
+    const links = linksRes.data || []
 
     // 构建设备节点
     nodes.value = devices.map((d: any, i: number) => {

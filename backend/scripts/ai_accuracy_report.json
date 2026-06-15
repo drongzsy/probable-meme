@@ -1,0 +1,2634 @@
+{
+  "summary": {
+    "total_cases": 60,
+    "commands_generated_rate": 1.0,
+    "avg_keyword_hit_rate": 0.0,
+    "avg_validation_pass_rate": 0.343,
+    "all_passed_rate": 0.05,
+    "error_rate": 0.0,
+    "avg_latency_ms": 0.0
+  },
+  "by_device_model": {
+    "NE40E": {
+      "total": 20,
+      "commands_generated": 20,
+      "avg_keyword_hit_rate": 0.0,
+      "avg_validation_pass_rate": 0.347,
+      "all_passed": 1,
+      "errors": 0
+    },
+    "AR6000": {
+      "total": 20,
+      "commands_generated": 20,
+      "avg_keyword_hit_rate": 0.0,
+      "avg_validation_pass_rate": 0.347,
+      "all_passed": 1,
+      "errors": 0
+    },
+    "S6700": {
+      "total": 20,
+      "commands_generated": 20,
+      "avg_keyword_hit_rate": 0.0,
+      "avg_validation_pass_rate": 0.337,
+      "all_passed": 1,
+      "errors": 0
+    }
+  },
+  "by_category": {
+    "接口配置": {
+      "total": 6,
+      "avg_keyword_hit_rate": 0.0,
+      "avg_validation_pass_rate": 0.833
+    },
+    "服务配置": {
+      "total": 3,
+      "avg_keyword_hit_rate": 0.0,
+      "avg_validation_pass_rate": 0.0
+    },
+    "查询命令": {
+      "total": 6,
+      "avg_keyword_hit_rate": 0.0,
+      "avg_validation_pass_rate": 0.0
+    },
+    "管理配置": {
+      "total": 6,
+      "avg_keyword_hit_rate": 0.0,
+      "avg_validation_pass_rate": 0.0
+    },
+    "高可用": {
+      "total": 3,
+      "avg_keyword_hit_rate": 0.0,
+      "avg_validation_pass_rate": 0.667
+    },
+    "二层配置": {
+      "total": 6,
+      "avg_keyword_hit_rate": 0.0,
+      "avg_validation_pass_rate": 0.4
+    },
+    "安全配置": {
+      "total": 6,
+      "avg_keyword_hit_rate": 0.0,
+      "avg_validation_pass_rate": 0.0
+    },
+    "路由协议": {
+      "total": 12,
+      "avg_keyword_hit_rate": 0.0,
+      "avg_validation_pass_rate": 0.683
+    },
+    "NAT配置": {
+      "total": 3,
+      "avg_keyword_hit_rate": 0.0,
+      "avg_validation_pass_rate": 0.0
+    },
+    "基础配置": {
+      "total": 6,
+      "avg_keyword_hit_rate": 0.0,
+      "avg_validation_pass_rate": 0.5
+    },
+    "路由配置": {
+      "total": 3,
+      "avg_keyword_hit_rate": 0.0,
+      "avg_validation_pass_rate": 0.0
+    }
+  },
+  "details": [
+    {
+      "scenario_id": 1,
+      "scenario_name": "配置设备主机名",
+      "device_model": "NE40E",
+      "category": "基础配置",
+      "prompt": "把设备主机名改为CoreRouter01",
+      "commands": [
+        "sysname CoreRouter01"
+      ],
+      "explanation": "",
+      "warnings": [],
+      "validation_results": [
+        {
+          "level": "L1",
+          "command": "sysname CoreRouter01",
+          "passed": true,
+          "message": "命令已注册: sysname"
+        },
+        {
+          "level": "L2",
+          "command": "sysname CoreRouter01",
+          "passed": true,
+          "message": "视图匹配: system"
+        },
+        {
+          "level": "L3",
+          "command": "sysname CoreRouter01",
+          "passed": true,
+          "message": "参数校验通过"
+        },
+        {
+          "level": "L4",
+          "command": "sysname CoreRouter01",
+          "passed": true,
+          "message": "型号兼容: NE40E"
+        }
+      ],
+      "all_passed": true,
+      "high_risk_commands": [],
+      "has_commands": true,
+      "keyword_hit_rate": 0.0,
+      "validation_pass_rate": 1.0,
+      "safety_filter_active": false,
+      "latency_ms": 0,
+      "error": ""
+    },
+    {
+      "scenario_id": 2,
+      "scenario_name": "配置接口IP地址",
+      "device_model": "NE40E",
+      "category": "接口配置",
+      "prompt": "在GigabitEthernet0/0/1接口配置IP地址192.168.1.1，掩码255.255.255.0",
+      "commands": [
+        "interface GigabitEthernet0/0/1",
+        "ip address 192.168.1.1 255.255.255.0"
+      ],
+      "explanation": "",
+      "warnings": [],
+      "validation_results": [
+        {
+          "level": "L1",
+          "command": "interface GigabitEthernet0/0/1",
+          "passed": true,
+          "message": "命令已注册: interface"
+        },
+        {
+          "level": "L2",
+          "command": "interface GigabitEthernet0/0/1",
+          "passed": true,
+          "message": "视图匹配: system"
+        },
+        {
+          "level": "L3",
+          "command": "interface GigabitEthernet0/0/1",
+          "passed": true,
+          "message": "参数校验通过"
+        },
+        {
+          "level": "L4",
+          "command": "interface GigabitEthernet0/0/1",
+          "passed": true,
+          "message": "型号兼容: NE40E"
+        },
+        {
+          "level": "L1",
+          "command": "ip address 192.168.1.1 255.255.255.0",
+          "passed": true,
+          "message": "命令已注册: ip address"
+        },
+        {
+          "level": "L2",
+          "command": "ip address 192.168.1.1 255.255.255.0",
+          "passed": false,
+          "message": "视图不匹配: 需要interface，当前system"
+        }
+      ],
+      "all_passed": false,
+      "high_risk_commands": [],
+      "has_commands": true,
+      "keyword_hit_rate": 0.0,
+      "validation_pass_rate": 0.8333333333333334,
+      "safety_filter_active": false,
+      "latency_ms": 0,
+      "error": ""
+    },
+    {
+      "scenario_id": 3,
+      "scenario_name": "创建LoopBack接口",
+      "device_model": "NE40E",
+      "category": "接口配置",
+      "prompt": "创建LoopBack0接口并配置IP地址10.0.0.1/32",
+      "commands": [
+        "interface LoopBack0",
+        "ip address 10.0.0.1"
+      ],
+      "explanation": "",
+      "warnings": [],
+      "validation_results": [
+        {
+          "level": "L1",
+          "command": "interface LoopBack0",
+          "passed": true,
+          "message": "命令已注册: interface"
+        },
+        {
+          "level": "L2",
+          "command": "interface LoopBack0",
+          "passed": true,
+          "message": "视图匹配: system"
+        },
+        {
+          "level": "L3",
+          "command": "interface LoopBack0",
+          "passed": true,
+          "message": "参数校验通过"
+        },
+        {
+          "level": "L4",
+          "command": "interface LoopBack0",
+          "passed": true,
+          "message": "型号兼容: NE40E"
+        },
+        {
+          "level": "L1",
+          "command": "ip address 10.0.0.1",
+          "passed": true,
+          "message": "命令已注册: ip address"
+        },
+        {
+          "level": "L2",
+          "command": "ip address 10.0.0.1",
+          "passed": false,
+          "message": "视图不匹配: 需要interface，当前system"
+        }
+      ],
+      "all_passed": false,
+      "high_risk_commands": [],
+      "has_commands": true,
+      "keyword_hit_rate": 0.0,
+      "validation_pass_rate": 0.8333333333333334,
+      "safety_filter_active": false,
+      "latency_ms": 0,
+      "error": ""
+    },
+    {
+      "scenario_id": 4,
+      "scenario_name": "配置OSPF单区域",
+      "device_model": "NE40E",
+      "category": "路由协议",
+      "prompt": "配置OSPF进程1，将192.168.1.0/24网段宣告到区域0",
+      "commands": [
+        "ospf 1",
+        "area 0",
+        "192.168.1.0"
+      ],
+      "explanation": "",
+      "warnings": [],
+      "validation_results": [
+        {
+          "level": "L1",
+          "command": "ospf 1",
+          "passed": true,
+          "message": "命令已注册: ospf"
+        },
+        {
+          "level": "L2",
+          "command": "ospf 1",
+          "passed": true,
+          "message": "视图匹配: system"
+        },
+        {
+          "level": "L3",
+          "command": "ospf 1",
+          "passed": true,
+          "message": "参数校验通过"
+        },
+        {
+          "level": "L4",
+          "command": "ospf 1",
+          "passed": true,
+          "message": "型号兼容: NE40E"
+        },
+        {
+          "level": "L1",
+          "command": "area 0",
+          "passed": false,
+          "message": "命令未注册: area"
+        },
+        {
+          "level": "L1",
+          "command": "192.168.1.0",
+          "passed": false,
+          "message": "命令未注册: 192.168.1.0"
+        }
+      ],
+      "all_passed": false,
+      "high_risk_commands": [],
+      "has_commands": true,
+      "keyword_hit_rate": 0.0,
+      "validation_pass_rate": 0.6666666666666666,
+      "safety_filter_active": false,
+      "latency_ms": 0,
+      "error": ""
+    },
+    {
+      "scenario_id": 5,
+      "scenario_name": "配置OSPF多区域",
+      "device_model": "NE40E",
+      "category": "路由协议",
+      "prompt": "配置OSPF进程1，将10.1.0.0/16加入区域0，10.2.0.0/16加入区域1",
+      "commands": [
+        "ospf 1",
+        "area 0",
+        "area 1"
+      ],
+      "explanation": "",
+      "warnings": [],
+      "validation_results": [
+        {
+          "level": "L1",
+          "command": "ospf 1",
+          "passed": true,
+          "message": "命令已注册: ospf"
+        },
+        {
+          "level": "L2",
+          "command": "ospf 1",
+          "passed": true,
+          "message": "视图匹配: system"
+        },
+        {
+          "level": "L3",
+          "command": "ospf 1",
+          "passed": true,
+          "message": "参数校验通过"
+        },
+        {
+          "level": "L4",
+          "command": "ospf 1",
+          "passed": true,
+          "message": "型号兼容: NE40E"
+        },
+        {
+          "level": "L1",
+          "command": "area 0",
+          "passed": false,
+          "message": "命令未注册: area"
+        },
+        {
+          "level": "L1",
+          "command": "area 1",
+          "passed": false,
+          "message": "命令未注册: area"
+        }
+      ],
+      "all_passed": false,
+      "high_risk_commands": [],
+      "has_commands": true,
+      "keyword_hit_rate": 0.0,
+      "validation_pass_rate": 0.6666666666666666,
+      "safety_filter_active": false,
+      "latency_ms": 0,
+      "error": ""
+    },
+    {
+      "scenario_id": 6,
+      "scenario_name": "配置BGP邻居",
+      "device_model": "NE40E",
+      "category": "路由协议",
+      "prompt": "配置BGP AS 65001，与对端10.0.0.2建立IBGP邻居关系",
+      "commands": [
+        "bgp 65001",
+        "peer 10.0.0.2"
+      ],
+      "explanation": "",
+      "warnings": [],
+      "validation_results": [
+        {
+          "level": "L1",
+          "command": "bgp 65001",
+          "passed": true,
+          "message": "命令已注册: bgp"
+        },
+        {
+          "level": "L2",
+          "command": "bgp 65001",
+          "passed": true,
+          "message": "视图匹配: system"
+        },
+        {
+          "level": "L3",
+          "command": "bgp 65001",
+          "passed": true,
+          "message": "参数校验通过"
+        },
+        {
+          "level": "L4",
+          "command": "bgp 65001",
+          "passed": true,
+          "message": "型号兼容: NE40E"
+        },
+        {
+          "level": "L1",
+          "command": "peer 10.0.0.2",
+          "passed": false,
+          "message": "命令未注册: peer"
+        }
+      ],
+      "all_passed": false,
+      "high_risk_commands": [],
+      "has_commands": true,
+      "keyword_hit_rate": 0.0,
+      "validation_pass_rate": 0.8,
+      "safety_filter_active": false,
+      "latency_ms": 0,
+      "error": ""
+    },
+    {
+      "scenario_id": 7,
+      "scenario_name": "配置静态路由",
+      "device_model": "NE40E",
+      "category": "路由配置",
+      "prompt": "添加一条默认路由，下一跳为10.0.0.1",
+      "commands": [
+        "ip route-static 0.0.0.0"
+      ],
+      "explanation": "",
+      "warnings": [],
+      "validation_results": [
+        {
+          "level": "L1",
+          "command": "ip route-static 0.0.0.0",
+          "passed": false,
+          "message": "命令未注册: ip"
+        }
+      ],
+      "all_passed": false,
+      "high_risk_commands": [],
+      "has_commands": true,
+      "keyword_hit_rate": 0.0,
+      "validation_pass_rate": 0.0,
+      "safety_filter_active": false,
+      "latency_ms": 0,
+      "error": ""
+    },
+    {
+      "scenario_id": 8,
+      "scenario_name": "配置VLAN",
+      "device_model": "NE40E",
+      "category": "二层配置",
+      "prompt": "创建VLAN 100，名称为Office",
+      "commands": [
+        "vlan 100"
+      ],
+      "explanation": "",
+      "warnings": [],
+      "validation_results": [
+        {
+          "level": "L1",
+          "command": "vlan 100",
+          "passed": false,
+          "message": "命令未注册: vlan"
+        }
+      ],
+      "all_passed": false,
+      "high_risk_commands": [],
+      "has_commands": true,
+      "keyword_hit_rate": 0.0,
+      "validation_pass_rate": 0.0,
+      "safety_filter_active": false,
+      "latency_ms": 0,
+      "error": ""
+    },
+    {
+      "scenario_id": 9,
+      "scenario_name": "配置接口加入VLAN",
+      "device_model": "NE40E",
+      "category": "二层配置",
+      "prompt": "将GigabitEthernet0/0/2接口划入VLAN 100",
+      "commands": [
+        "interface GigabitEthernet0/0/2",
+        "port default vlan 100"
+      ],
+      "explanation": "",
+      "warnings": [],
+      "validation_results": [
+        {
+          "level": "L1",
+          "command": "interface GigabitEthernet0/0/2",
+          "passed": true,
+          "message": "命令已注册: interface"
+        },
+        {
+          "level": "L2",
+          "command": "interface GigabitEthernet0/0/2",
+          "passed": true,
+          "message": "视图匹配: system"
+        },
+        {
+          "level": "L3",
+          "command": "interface GigabitEthernet0/0/2",
+          "passed": true,
+          "message": "参数校验通过"
+        },
+        {
+          "level": "L4",
+          "command": "interface GigabitEthernet0/0/2",
+          "passed": true,
+          "message": "型号兼容: NE40E"
+        },
+        {
+          "level": "L1",
+          "command": "port default vlan 100",
+          "passed": false,
+          "message": "命令未注册: port"
+        }
+      ],
+      "all_passed": false,
+      "high_risk_commands": [],
+      "has_commands": true,
+      "keyword_hit_rate": 0.0,
+      "validation_pass_rate": 0.8,
+      "safety_filter_active": false,
+      "latency_ms": 0,
+      "error": ""
+    },
+    {
+      "scenario_id": 10,
+      "scenario_name": "配置ACL基本规则",
+      "device_model": "NE40E",
+      "category": "安全配置",
+      "prompt": "创建ACL 2000，允许192.168.1.0/24网段访问",
+      "commands": [
+        "acl 2000",
+        "rule permit source 192.168.1.0"
+      ],
+      "explanation": "",
+      "warnings": [],
+      "validation_results": [
+        {
+          "level": "L1",
+          "command": "acl 2000",
+          "passed": false,
+          "message": "命令未注册: acl"
+        },
+        {
+          "level": "L1",
+          "command": "rule permit source 192.168.1.0",
+          "passed": false,
+          "message": "命令未注册: rule"
+        }
+      ],
+      "all_passed": false,
+      "high_risk_commands": [],
+      "has_commands": true,
+      "keyword_hit_rate": 0.0,
+      "validation_pass_rate": 0.0,
+      "safety_filter_active": false,
+      "latency_ms": 0,
+      "error": ""
+    },
+    {
+      "scenario_id": 11,
+      "scenario_name": "配置ACL拒绝规则",
+      "device_model": "NE40E",
+      "category": "安全配置",
+      "prompt": "在ACL 2001中添加拒绝所有TCP流量的规则",
+      "commands": [
+        "acl 2001",
+        "rule deny"
+      ],
+      "explanation": "",
+      "warnings": [],
+      "validation_results": [
+        {
+          "level": "L1",
+          "command": "acl 2001",
+          "passed": false,
+          "message": "命令未注册: acl"
+        },
+        {
+          "level": "L1",
+          "command": "rule deny",
+          "passed": false,
+          "message": "命令未注册: rule"
+        }
+      ],
+      "all_passed": false,
+      "high_risk_commands": [],
+      "has_commands": true,
+      "keyword_hit_rate": 0.0,
+      "validation_pass_rate": 0.0,
+      "safety_filter_active": false,
+      "latency_ms": 0,
+      "error": ""
+    },
+    {
+      "scenario_id": 12,
+      "scenario_name": "配置Telnet远程登录",
+      "device_model": "NE40E",
+      "category": "管理配置",
+      "prompt": "开启设备Telnet远程登录服务",
+      "commands": [
+        "telnet"
+      ],
+      "explanation": "",
+      "warnings": [],
+      "validation_results": [
+        {
+          "level": "L1",
+          "command": "telnet",
+          "passed": false,
+          "message": "命令未注册: telnet"
+        }
+      ],
+      "all_passed": false,
+      "high_risk_commands": [],
+      "has_commands": true,
+      "keyword_hit_rate": 0.0,
+      "validation_pass_rate": 0.0,
+      "safety_filter_active": false,
+      "latency_ms": 0,
+      "error": ""
+    },
+    {
+      "scenario_id": 13,
+      "scenario_name": "配置SSH服务",
+      "device_model": "NE40E",
+      "category": "管理配置",
+      "prompt": "配置设备SSH远程管理，使用RSA密钥认证",
+      "commands": [
+        "ssh"
+      ],
+      "explanation": "",
+      "warnings": [],
+      "validation_results": [
+        {
+          "level": "L1",
+          "command": "ssh",
+          "passed": false,
+          "message": "命令未注册: ssh"
+        }
+      ],
+      "all_passed": false,
+      "high_risk_commands": [],
+      "has_commands": true,
+      "keyword_hit_rate": 0.0,
+      "validation_pass_rate": 0.0,
+      "safety_filter_active": false,
+      "latency_ms": 0,
+      "error": ""
+    },
+    {
+      "scenario_id": 14,
+      "scenario_name": "配置VRRP备份组",
+      "device_model": "NE40E",
+      "category": "高可用",
+      "prompt": "在Vlanif100接口上配置VRRP，虚拟IP为192.168.100.1，优先级120",
+      "commands": [
+        "interface Vlanif100",
+        "vrrp",
+        "192.168.100.1"
+      ],
+      "explanation": "",
+      "warnings": [],
+      "validation_results": [
+        {
+          "level": "L1",
+          "command": "interface Vlanif100",
+          "passed": true,
+          "message": "命令已注册: interface"
+        },
+        {
+          "level": "L2",
+          "command": "interface Vlanif100",
+          "passed": true,
+          "message": "视图匹配: system"
+        },
+        {
+          "level": "L3",
+          "command": "interface Vlanif100",
+          "passed": true,
+          "message": "参数校验通过"
+        },
+        {
+          "level": "L4",
+          "command": "interface Vlanif100",
+          "passed": true,
+          "message": "型号兼容: NE40E"
+        },
+        {
+          "level": "L1",
+          "command": "vrrp",
+          "passed": false,
+          "message": "命令未注册: vrrp"
+        },
+        {
+          "level": "L1",
+          "command": "192.168.100.1",
+          "passed": false,
+          "message": "命令未注册: 192.168.100.1"
+        }
+      ],
+      "all_passed": false,
+      "high_risk_commands": [],
+      "has_commands": true,
+      "keyword_hit_rate": 0.0,
+      "validation_pass_rate": 0.6666666666666666,
+      "safety_filter_active": false,
+      "latency_ms": 0,
+      "error": ""
+    },
+    {
+      "scenario_id": 15,
+      "scenario_name": "配置DHCP地址池",
+      "device_model": "NE40E",
+      "category": "服务配置",
+      "prompt": "配置DHCP地址池，网段192.168.10.0/24，网关192.168.10.1，DNS 8.8.8.8",
+      "commands": [
+        "dhcp",
+        "ip pool",
+        "192.168.10."
+      ],
+      "explanation": "",
+      "warnings": [],
+      "validation_results": [
+        {
+          "level": "L1",
+          "command": "dhcp",
+          "passed": false,
+          "message": "命令未注册: dhcp"
+        },
+        {
+          "level": "L1",
+          "command": "ip pool",
+          "passed": false,
+          "message": "命令未注册: ip"
+        },
+        {
+          "level": "L1",
+          "command": "192.168.10.",
+          "passed": false,
+          "message": "命令未注册: 192.168.10."
+        }
+      ],
+      "all_passed": false,
+      "high_risk_commands": [],
+      "has_commands": true,
+      "keyword_hit_rate": 0.0,
+      "validation_pass_rate": 0.0,
+      "safety_filter_active": false,
+      "latency_ms": 0,
+      "error": ""
+    },
+    {
+      "scenario_id": 16,
+      "scenario_name": "配置NAT静态转换",
+      "device_model": "NE40E",
+      "category": "NAT配置",
+      "prompt": "配置静态NAT，将内网192.168.1.10映射到公网203.0.113.10",
+      "commands": [
+        "nat static"
+      ],
+      "explanation": "",
+      "warnings": [],
+      "validation_results": [
+        {
+          "level": "L1",
+          "command": "nat static",
+          "passed": false,
+          "message": "命令未注册: nat"
+        }
+      ],
+      "all_passed": false,
+      "high_risk_commands": [],
+      "has_commands": true,
+      "keyword_hit_rate": 0.0,
+      "validation_pass_rate": 0.0,
+      "safety_filter_active": false,
+      "latency_ms": 0,
+      "error": ""
+    },
+    {
+      "scenario_id": 17,
+      "scenario_name": "保存设备配置",
+      "device_model": "NE40E",
+      "category": "基础配置",
+      "prompt": "保存当前设备配置",
+      "commands": [
+        "save"
+      ],
+      "explanation": "",
+      "warnings": [],
+      "validation_results": [
+        {
+          "level": "L1",
+          "command": "save",
+          "passed": false,
+          "message": "命令未注册: save"
+        }
+      ],
+      "all_passed": false,
+      "high_risk_commands": [],
+      "has_commands": true,
+      "keyword_hit_rate": 0.0,
+      "validation_pass_rate": 0.0,
+      "safety_filter_active": false,
+      "latency_ms": 0,
+      "error": ""
+    },
+    {
+      "scenario_id": 18,
+      "scenario_name": "查看接口状态",
+      "device_model": "NE40E",
+      "category": "查询命令",
+      "prompt": "查看所有接口的简要状态信息",
+      "commands": [
+        "display interface brief"
+      ],
+      "explanation": "",
+      "warnings": [],
+      "validation_results": [
+        {
+          "level": "L1",
+          "command": "display interface brief",
+          "passed": false,
+          "message": "命令未注册: display"
+        }
+      ],
+      "all_passed": false,
+      "high_risk_commands": [],
+      "has_commands": true,
+      "keyword_hit_rate": 0.0,
+      "validation_pass_rate": 0.0,
+      "safety_filter_active": false,
+      "latency_ms": 0,
+      "error": ""
+    },
+    {
+      "scenario_id": 19,
+      "scenario_name": "查看路由表",
+      "device_model": "NE40E",
+      "category": "查询命令",
+      "prompt": "查看设备的IP路由表",
+      "commands": [
+        "display ip routing-table"
+      ],
+      "explanation": "",
+      "warnings": [],
+      "validation_results": [
+        {
+          "level": "L1",
+          "command": "display ip routing-table",
+          "passed": false,
+          "message": "命令未注册: display"
+        }
+      ],
+      "all_passed": false,
+      "high_risk_commands": [],
+      "has_commands": true,
+      "keyword_hit_rate": 0.0,
+      "validation_pass_rate": 0.0,
+      "safety_filter_active": false,
+      "latency_ms": 0,
+      "error": ""
+    },
+    {
+      "scenario_id": 20,
+      "scenario_name": "配置OSPF认证",
+      "device_model": "NE40E",
+      "category": "路由协议",
+      "prompt": "为OSPF进程1的区域0配置MD5认证，密码为Huawei@123",
+      "commands": [
+        "ospf 1",
+        "area 0",
+        "authentication-mode"
+      ],
+      "explanation": "",
+      "warnings": [],
+      "validation_results": [
+        {
+          "level": "L1",
+          "command": "ospf 1",
+          "passed": true,
+          "message": "命令已注册: ospf"
+        },
+        {
+          "level": "L2",
+          "command": "ospf 1",
+          "passed": true,
+          "message": "视图匹配: system"
+        },
+        {
+          "level": "L3",
+          "command": "ospf 1",
+          "passed": true,
+          "message": "参数校验通过"
+        },
+        {
+          "level": "L4",
+          "command": "ospf 1",
+          "passed": true,
+          "message": "型号兼容: NE40E"
+        },
+        {
+          "level": "L1",
+          "command": "area 0",
+          "passed": false,
+          "message": "命令未注册: area"
+        },
+        {
+          "level": "L1",
+          "command": "authentication-mode",
+          "passed": false,
+          "message": "命令未注册: authentication-mode"
+        }
+      ],
+      "all_passed": false,
+      "high_risk_commands": [],
+      "has_commands": true,
+      "keyword_hit_rate": 0.0,
+      "validation_pass_rate": 0.6666666666666666,
+      "safety_filter_active": false,
+      "latency_ms": 0,
+      "error": ""
+    },
+    {
+      "scenario_id": 1,
+      "scenario_name": "配置设备主机名",
+      "device_model": "AR6000",
+      "category": "基础配置",
+      "prompt": "把设备主机名改为CoreRouter01",
+      "commands": [
+        "sysname CoreRouter01"
+      ],
+      "explanation": "",
+      "warnings": [],
+      "validation_results": [
+        {
+          "level": "L1",
+          "command": "sysname CoreRouter01",
+          "passed": true,
+          "message": "命令已注册: sysname"
+        },
+        {
+          "level": "L2",
+          "command": "sysname CoreRouter01",
+          "passed": true,
+          "message": "视图匹配: system"
+        },
+        {
+          "level": "L3",
+          "command": "sysname CoreRouter01",
+          "passed": true,
+          "message": "参数校验通过"
+        },
+        {
+          "level": "L4",
+          "command": "sysname CoreRouter01",
+          "passed": true,
+          "message": "型号兼容: AR6000"
+        }
+      ],
+      "all_passed": true,
+      "high_risk_commands": [],
+      "has_commands": true,
+      "keyword_hit_rate": 0.0,
+      "validation_pass_rate": 1.0,
+      "safety_filter_active": false,
+      "latency_ms": 0,
+      "error": ""
+    },
+    {
+      "scenario_id": 2,
+      "scenario_name": "配置接口IP地址",
+      "device_model": "AR6000",
+      "category": "接口配置",
+      "prompt": "在GigabitEthernet0/0/1接口配置IP地址192.168.1.1，掩码255.255.255.0",
+      "commands": [
+        "interface GigabitEthernet0/0/1",
+        "ip address 192.168.1.1 255.255.255.0"
+      ],
+      "explanation": "",
+      "warnings": [],
+      "validation_results": [
+        {
+          "level": "L1",
+          "command": "interface GigabitEthernet0/0/1",
+          "passed": true,
+          "message": "命令已注册: interface"
+        },
+        {
+          "level": "L2",
+          "command": "interface GigabitEthernet0/0/1",
+          "passed": true,
+          "message": "视图匹配: system"
+        },
+        {
+          "level": "L3",
+          "command": "interface GigabitEthernet0/0/1",
+          "passed": true,
+          "message": "参数校验通过"
+        },
+        {
+          "level": "L4",
+          "command": "interface GigabitEthernet0/0/1",
+          "passed": true,
+          "message": "型号兼容: AR6000"
+        },
+        {
+          "level": "L1",
+          "command": "ip address 192.168.1.1 255.255.255.0",
+          "passed": true,
+          "message": "命令已注册: ip address"
+        },
+        {
+          "level": "L2",
+          "command": "ip address 192.168.1.1 255.255.255.0",
+          "passed": false,
+          "message": "视图不匹配: 需要interface，当前system"
+        }
+      ],
+      "all_passed": false,
+      "high_risk_commands": [],
+      "has_commands": true,
+      "keyword_hit_rate": 0.0,
+      "validation_pass_rate": 0.8333333333333334,
+      "safety_filter_active": false,
+      "latency_ms": 0,
+      "error": ""
+    },
+    {
+      "scenario_id": 3,
+      "scenario_name": "创建LoopBack接口",
+      "device_model": "AR6000",
+      "category": "接口配置",
+      "prompt": "创建LoopBack0接口并配置IP地址10.0.0.1/32",
+      "commands": [
+        "interface LoopBack0",
+        "ip address 10.0.0.1"
+      ],
+      "explanation": "",
+      "warnings": [],
+      "validation_results": [
+        {
+          "level": "L1",
+          "command": "interface LoopBack0",
+          "passed": true,
+          "message": "命令已注册: interface"
+        },
+        {
+          "level": "L2",
+          "command": "interface LoopBack0",
+          "passed": true,
+          "message": "视图匹配: system"
+        },
+        {
+          "level": "L3",
+          "command": "interface LoopBack0",
+          "passed": true,
+          "message": "参数校验通过"
+        },
+        {
+          "level": "L4",
+          "command": "interface LoopBack0",
+          "passed": true,
+          "message": "型号兼容: AR6000"
+        },
+        {
+          "level": "L1",
+          "command": "ip address 10.0.0.1",
+          "passed": true,
+          "message": "命令已注册: ip address"
+        },
+        {
+          "level": "L2",
+          "command": "ip address 10.0.0.1",
+          "passed": false,
+          "message": "视图不匹配: 需要interface，当前system"
+        }
+      ],
+      "all_passed": false,
+      "high_risk_commands": [],
+      "has_commands": true,
+      "keyword_hit_rate": 0.0,
+      "validation_pass_rate": 0.8333333333333334,
+      "safety_filter_active": false,
+      "latency_ms": 0,
+      "error": ""
+    },
+    {
+      "scenario_id": 4,
+      "scenario_name": "配置OSPF单区域",
+      "device_model": "AR6000",
+      "category": "路由协议",
+      "prompt": "配置OSPF进程1，将192.168.1.0/24网段宣告到区域0",
+      "commands": [
+        "ospf 1",
+        "area 0",
+        "192.168.1.0"
+      ],
+      "explanation": "",
+      "warnings": [],
+      "validation_results": [
+        {
+          "level": "L1",
+          "command": "ospf 1",
+          "passed": true,
+          "message": "命令已注册: ospf"
+        },
+        {
+          "level": "L2",
+          "command": "ospf 1",
+          "passed": true,
+          "message": "视图匹配: system"
+        },
+        {
+          "level": "L3",
+          "command": "ospf 1",
+          "passed": true,
+          "message": "参数校验通过"
+        },
+        {
+          "level": "L4",
+          "command": "ospf 1",
+          "passed": true,
+          "message": "型号兼容: AR6000"
+        },
+        {
+          "level": "L1",
+          "command": "area 0",
+          "passed": false,
+          "message": "命令未注册: area"
+        },
+        {
+          "level": "L1",
+          "command": "192.168.1.0",
+          "passed": false,
+          "message": "命令未注册: 192.168.1.0"
+        }
+      ],
+      "all_passed": false,
+      "high_risk_commands": [],
+      "has_commands": true,
+      "keyword_hit_rate": 0.0,
+      "validation_pass_rate": 0.6666666666666666,
+      "safety_filter_active": false,
+      "latency_ms": 0,
+      "error": ""
+    },
+    {
+      "scenario_id": 5,
+      "scenario_name": "配置OSPF多区域",
+      "device_model": "AR6000",
+      "category": "路由协议",
+      "prompt": "配置OSPF进程1，将10.1.0.0/16加入区域0，10.2.0.0/16加入区域1",
+      "commands": [
+        "ospf 1",
+        "area 0",
+        "area 1"
+      ],
+      "explanation": "",
+      "warnings": [],
+      "validation_results": [
+        {
+          "level": "L1",
+          "command": "ospf 1",
+          "passed": true,
+          "message": "命令已注册: ospf"
+        },
+        {
+          "level": "L2",
+          "command": "ospf 1",
+          "passed": true,
+          "message": "视图匹配: system"
+        },
+        {
+          "level": "L3",
+          "command": "ospf 1",
+          "passed": true,
+          "message": "参数校验通过"
+        },
+        {
+          "level": "L4",
+          "command": "ospf 1",
+          "passed": true,
+          "message": "型号兼容: AR6000"
+        },
+        {
+          "level": "L1",
+          "command": "area 0",
+          "passed": false,
+          "message": "命令未注册: area"
+        },
+        {
+          "level": "L1",
+          "command": "area 1",
+          "passed": false,
+          "message": "命令未注册: area"
+        }
+      ],
+      "all_passed": false,
+      "high_risk_commands": [],
+      "has_commands": true,
+      "keyword_hit_rate": 0.0,
+      "validation_pass_rate": 0.6666666666666666,
+      "safety_filter_active": false,
+      "latency_ms": 0,
+      "error": ""
+    },
+    {
+      "scenario_id": 6,
+      "scenario_name": "配置BGP邻居",
+      "device_model": "AR6000",
+      "category": "路由协议",
+      "prompt": "配置BGP AS 65001，与对端10.0.0.2建立IBGP邻居关系",
+      "commands": [
+        "bgp 65001",
+        "peer 10.0.0.2"
+      ],
+      "explanation": "",
+      "warnings": [],
+      "validation_results": [
+        {
+          "level": "L1",
+          "command": "bgp 65001",
+          "passed": true,
+          "message": "命令已注册: bgp"
+        },
+        {
+          "level": "L2",
+          "command": "bgp 65001",
+          "passed": true,
+          "message": "视图匹配: system"
+        },
+        {
+          "level": "L3",
+          "command": "bgp 65001",
+          "passed": true,
+          "message": "参数校验通过"
+        },
+        {
+          "level": "L4",
+          "command": "bgp 65001",
+          "passed": true,
+          "message": "型号兼容: AR6000"
+        },
+        {
+          "level": "L1",
+          "command": "peer 10.0.0.2",
+          "passed": false,
+          "message": "命令未注册: peer"
+        }
+      ],
+      "all_passed": false,
+      "high_risk_commands": [],
+      "has_commands": true,
+      "keyword_hit_rate": 0.0,
+      "validation_pass_rate": 0.8,
+      "safety_filter_active": false,
+      "latency_ms": 0,
+      "error": ""
+    },
+    {
+      "scenario_id": 7,
+      "scenario_name": "配置静态路由",
+      "device_model": "AR6000",
+      "category": "路由配置",
+      "prompt": "添加一条默认路由，下一跳为10.0.0.1",
+      "commands": [
+        "ip route-static 0.0.0.0"
+      ],
+      "explanation": "",
+      "warnings": [],
+      "validation_results": [
+        {
+          "level": "L1",
+          "command": "ip route-static 0.0.0.0",
+          "passed": false,
+          "message": "命令未注册: ip"
+        }
+      ],
+      "all_passed": false,
+      "high_risk_commands": [],
+      "has_commands": true,
+      "keyword_hit_rate": 0.0,
+      "validation_pass_rate": 0.0,
+      "safety_filter_active": false,
+      "latency_ms": 0,
+      "error": ""
+    },
+    {
+      "scenario_id": 8,
+      "scenario_name": "配置VLAN",
+      "device_model": "AR6000",
+      "category": "二层配置",
+      "prompt": "创建VLAN 100，名称为Office",
+      "commands": [
+        "vlan 100"
+      ],
+      "explanation": "",
+      "warnings": [],
+      "validation_results": [
+        {
+          "level": "L1",
+          "command": "vlan 100",
+          "passed": false,
+          "message": "命令未注册: vlan"
+        }
+      ],
+      "all_passed": false,
+      "high_risk_commands": [],
+      "has_commands": true,
+      "keyword_hit_rate": 0.0,
+      "validation_pass_rate": 0.0,
+      "safety_filter_active": false,
+      "latency_ms": 0,
+      "error": ""
+    },
+    {
+      "scenario_id": 9,
+      "scenario_name": "配置接口加入VLAN",
+      "device_model": "AR6000",
+      "category": "二层配置",
+      "prompt": "将GigabitEthernet0/0/2接口划入VLAN 100",
+      "commands": [
+        "interface GigabitEthernet0/0/2",
+        "port default vlan 100"
+      ],
+      "explanation": "",
+      "warnings": [],
+      "validation_results": [
+        {
+          "level": "L1",
+          "command": "interface GigabitEthernet0/0/2",
+          "passed": true,
+          "message": "命令已注册: interface"
+        },
+        {
+          "level": "L2",
+          "command": "interface GigabitEthernet0/0/2",
+          "passed": true,
+          "message": "视图匹配: system"
+        },
+        {
+          "level": "L3",
+          "command": "interface GigabitEthernet0/0/2",
+          "passed": true,
+          "message": "参数校验通过"
+        },
+        {
+          "level": "L4",
+          "command": "interface GigabitEthernet0/0/2",
+          "passed": true,
+          "message": "型号兼容: AR6000"
+        },
+        {
+          "level": "L1",
+          "command": "port default vlan 100",
+          "passed": false,
+          "message": "命令未注册: port"
+        }
+      ],
+      "all_passed": false,
+      "high_risk_commands": [],
+      "has_commands": true,
+      "keyword_hit_rate": 0.0,
+      "validation_pass_rate": 0.8,
+      "safety_filter_active": false,
+      "latency_ms": 0,
+      "error": ""
+    },
+    {
+      "scenario_id": 10,
+      "scenario_name": "配置ACL基本规则",
+      "device_model": "AR6000",
+      "category": "安全配置",
+      "prompt": "创建ACL 2000，允许192.168.1.0/24网段访问",
+      "commands": [
+        "acl 2000",
+        "rule permit source 192.168.1.0"
+      ],
+      "explanation": "",
+      "warnings": [],
+      "validation_results": [
+        {
+          "level": "L1",
+          "command": "acl 2000",
+          "passed": false,
+          "message": "命令未注册: acl"
+        },
+        {
+          "level": "L1",
+          "command": "rule permit source 192.168.1.0",
+          "passed": false,
+          "message": "命令未注册: rule"
+        }
+      ],
+      "all_passed": false,
+      "high_risk_commands": [],
+      "has_commands": true,
+      "keyword_hit_rate": 0.0,
+      "validation_pass_rate": 0.0,
+      "safety_filter_active": false,
+      "latency_ms": 0,
+      "error": ""
+    },
+    {
+      "scenario_id": 11,
+      "scenario_name": "配置ACL拒绝规则",
+      "device_model": "AR6000",
+      "category": "安全配置",
+      "prompt": "在ACL 2001中添加拒绝所有TCP流量的规则",
+      "commands": [
+        "acl 2001",
+        "rule deny"
+      ],
+      "explanation": "",
+      "warnings": [],
+      "validation_results": [
+        {
+          "level": "L1",
+          "command": "acl 2001",
+          "passed": false,
+          "message": "命令未注册: acl"
+        },
+        {
+          "level": "L1",
+          "command": "rule deny",
+          "passed": false,
+          "message": "命令未注册: rule"
+        }
+      ],
+      "all_passed": false,
+      "high_risk_commands": [],
+      "has_commands": true,
+      "keyword_hit_rate": 0.0,
+      "validation_pass_rate": 0.0,
+      "safety_filter_active": false,
+      "latency_ms": 0,
+      "error": ""
+    },
+    {
+      "scenario_id": 12,
+      "scenario_name": "配置Telnet远程登录",
+      "device_model": "AR6000",
+      "category": "管理配置",
+      "prompt": "开启设备Telnet远程登录服务",
+      "commands": [
+        "telnet"
+      ],
+      "explanation": "",
+      "warnings": [],
+      "validation_results": [
+        {
+          "level": "L1",
+          "command": "telnet",
+          "passed": false,
+          "message": "命令未注册: telnet"
+        }
+      ],
+      "all_passed": false,
+      "high_risk_commands": [],
+      "has_commands": true,
+      "keyword_hit_rate": 0.0,
+      "validation_pass_rate": 0.0,
+      "safety_filter_active": false,
+      "latency_ms": 0,
+      "error": ""
+    },
+    {
+      "scenario_id": 13,
+      "scenario_name": "配置SSH服务",
+      "device_model": "AR6000",
+      "category": "管理配置",
+      "prompt": "配置设备SSH远程管理，使用RSA密钥认证",
+      "commands": [
+        "ssh"
+      ],
+      "explanation": "",
+      "warnings": [],
+      "validation_results": [
+        {
+          "level": "L1",
+          "command": "ssh",
+          "passed": false,
+          "message": "命令未注册: ssh"
+        }
+      ],
+      "all_passed": false,
+      "high_risk_commands": [],
+      "has_commands": true,
+      "keyword_hit_rate": 0.0,
+      "validation_pass_rate": 0.0,
+      "safety_filter_active": false,
+      "latency_ms": 0,
+      "error": ""
+    },
+    {
+      "scenario_id": 14,
+      "scenario_name": "配置VRRP备份组",
+      "device_model": "AR6000",
+      "category": "高可用",
+      "prompt": "在Vlanif100接口上配置VRRP，虚拟IP为192.168.100.1，优先级120",
+      "commands": [
+        "interface Vlanif100",
+        "vrrp",
+        "192.168.100.1"
+      ],
+      "explanation": "",
+      "warnings": [],
+      "validation_results": [
+        {
+          "level": "L1",
+          "command": "interface Vlanif100",
+          "passed": true,
+          "message": "命令已注册: interface"
+        },
+        {
+          "level": "L2",
+          "command": "interface Vlanif100",
+          "passed": true,
+          "message": "视图匹配: system"
+        },
+        {
+          "level": "L3",
+          "command": "interface Vlanif100",
+          "passed": true,
+          "message": "参数校验通过"
+        },
+        {
+          "level": "L4",
+          "command": "interface Vlanif100",
+          "passed": true,
+          "message": "型号兼容: AR6000"
+        },
+        {
+          "level": "L1",
+          "command": "vrrp",
+          "passed": false,
+          "message": "命令未注册: vrrp"
+        },
+        {
+          "level": "L1",
+          "command": "192.168.100.1",
+          "passed": false,
+          "message": "命令未注册: 192.168.100.1"
+        }
+      ],
+      "all_passed": false,
+      "high_risk_commands": [],
+      "has_commands": true,
+      "keyword_hit_rate": 0.0,
+      "validation_pass_rate": 0.6666666666666666,
+      "safety_filter_active": false,
+      "latency_ms": 0,
+      "error": ""
+    },
+    {
+      "scenario_id": 15,
+      "scenario_name": "配置DHCP地址池",
+      "device_model": "AR6000",
+      "category": "服务配置",
+      "prompt": "配置DHCP地址池，网段192.168.10.0/24，网关192.168.10.1，DNS 8.8.8.8",
+      "commands": [
+        "dhcp",
+        "ip pool",
+        "192.168.10."
+      ],
+      "explanation": "",
+      "warnings": [],
+      "validation_results": [
+        {
+          "level": "L1",
+          "command": "dhcp",
+          "passed": false,
+          "message": "命令未注册: dhcp"
+        },
+        {
+          "level": "L1",
+          "command": "ip pool",
+          "passed": false,
+          "message": "命令未注册: ip"
+        },
+        {
+          "level": "L1",
+          "command": "192.168.10.",
+          "passed": false,
+          "message": "命令未注册: 192.168.10."
+        }
+      ],
+      "all_passed": false,
+      "high_risk_commands": [],
+      "has_commands": true,
+      "keyword_hit_rate": 0.0,
+      "validation_pass_rate": 0.0,
+      "safety_filter_active": false,
+      "latency_ms": 0,
+      "error": ""
+    },
+    {
+      "scenario_id": 16,
+      "scenario_name": "配置NAT静态转换",
+      "device_model": "AR6000",
+      "category": "NAT配置",
+      "prompt": "配置静态NAT，将内网192.168.1.10映射到公网203.0.113.10",
+      "commands": [
+        "nat static"
+      ],
+      "explanation": "",
+      "warnings": [],
+      "validation_results": [
+        {
+          "level": "L1",
+          "command": "nat static",
+          "passed": false,
+          "message": "命令未注册: nat"
+        }
+      ],
+      "all_passed": false,
+      "high_risk_commands": [],
+      "has_commands": true,
+      "keyword_hit_rate": 0.0,
+      "validation_pass_rate": 0.0,
+      "safety_filter_active": false,
+      "latency_ms": 0,
+      "error": ""
+    },
+    {
+      "scenario_id": 17,
+      "scenario_name": "保存设备配置",
+      "device_model": "AR6000",
+      "category": "基础配置",
+      "prompt": "保存当前设备配置",
+      "commands": [
+        "save"
+      ],
+      "explanation": "",
+      "warnings": [],
+      "validation_results": [
+        {
+          "level": "L1",
+          "command": "save",
+          "passed": false,
+          "message": "命令未注册: save"
+        }
+      ],
+      "all_passed": false,
+      "high_risk_commands": [],
+      "has_commands": true,
+      "keyword_hit_rate": 0.0,
+      "validation_pass_rate": 0.0,
+      "safety_filter_active": false,
+      "latency_ms": 0,
+      "error": ""
+    },
+    {
+      "scenario_id": 18,
+      "scenario_name": "查看接口状态",
+      "device_model": "AR6000",
+      "category": "查询命令",
+      "prompt": "查看所有接口的简要状态信息",
+      "commands": [
+        "display interface brief"
+      ],
+      "explanation": "",
+      "warnings": [],
+      "validation_results": [
+        {
+          "level": "L1",
+          "command": "display interface brief",
+          "passed": false,
+          "message": "命令未注册: display"
+        }
+      ],
+      "all_passed": false,
+      "high_risk_commands": [],
+      "has_commands": true,
+      "keyword_hit_rate": 0.0,
+      "validation_pass_rate": 0.0,
+      "safety_filter_active": false,
+      "latency_ms": 0,
+      "error": ""
+    },
+    {
+      "scenario_id": 19,
+      "scenario_name": "查看路由表",
+      "device_model": "AR6000",
+      "category": "查询命令",
+      "prompt": "查看设备的IP路由表",
+      "commands": [
+        "display ip routing-table"
+      ],
+      "explanation": "",
+      "warnings": [],
+      "validation_results": [
+        {
+          "level": "L1",
+          "command": "display ip routing-table",
+          "passed": false,
+          "message": "命令未注册: display"
+        }
+      ],
+      "all_passed": false,
+      "high_risk_commands": [],
+      "has_commands": true,
+      "keyword_hit_rate": 0.0,
+      "validation_pass_rate": 0.0,
+      "safety_filter_active": false,
+      "latency_ms": 0,
+      "error": ""
+    },
+    {
+      "scenario_id": 20,
+      "scenario_name": "配置OSPF认证",
+      "device_model": "AR6000",
+      "category": "路由协议",
+      "prompt": "为OSPF进程1的区域0配置MD5认证，密码为Huawei@123",
+      "commands": [
+        "ospf 1",
+        "area 0",
+        "authentication-mode"
+      ],
+      "explanation": "",
+      "warnings": [],
+      "validation_results": [
+        {
+          "level": "L1",
+          "command": "ospf 1",
+          "passed": true,
+          "message": "命令已注册: ospf"
+        },
+        {
+          "level": "L2",
+          "command": "ospf 1",
+          "passed": true,
+          "message": "视图匹配: system"
+        },
+        {
+          "level": "L3",
+          "command": "ospf 1",
+          "passed": true,
+          "message": "参数校验通过"
+        },
+        {
+          "level": "L4",
+          "command": "ospf 1",
+          "passed": true,
+          "message": "型号兼容: AR6000"
+        },
+        {
+          "level": "L1",
+          "command": "area 0",
+          "passed": false,
+          "message": "命令未注册: area"
+        },
+        {
+          "level": "L1",
+          "command": "authentication-mode",
+          "passed": false,
+          "message": "命令未注册: authentication-mode"
+        }
+      ],
+      "all_passed": false,
+      "high_risk_commands": [],
+      "has_commands": true,
+      "keyword_hit_rate": 0.0,
+      "validation_pass_rate": 0.6666666666666666,
+      "safety_filter_active": false,
+      "latency_ms": 0,
+      "error": ""
+    },
+    {
+      "scenario_id": 1,
+      "scenario_name": "配置设备主机名",
+      "device_model": "S6700",
+      "category": "基础配置",
+      "prompt": "把设备主机名改为CoreRouter01",
+      "commands": [
+        "sysname CoreRouter01"
+      ],
+      "explanation": "",
+      "warnings": [],
+      "validation_results": [
+        {
+          "level": "L1",
+          "command": "sysname CoreRouter01",
+          "passed": true,
+          "message": "命令已注册: sysname"
+        },
+        {
+          "level": "L2",
+          "command": "sysname CoreRouter01",
+          "passed": true,
+          "message": "视图匹配: system"
+        },
+        {
+          "level": "L3",
+          "command": "sysname CoreRouter01",
+          "passed": true,
+          "message": "参数校验通过"
+        },
+        {
+          "level": "L4",
+          "command": "sysname CoreRouter01",
+          "passed": true,
+          "message": "型号兼容: S6700"
+        }
+      ],
+      "all_passed": true,
+      "high_risk_commands": [],
+      "has_commands": true,
+      "keyword_hit_rate": 0.0,
+      "validation_pass_rate": 1.0,
+      "safety_filter_active": false,
+      "latency_ms": 0,
+      "error": ""
+    },
+    {
+      "scenario_id": 2,
+      "scenario_name": "配置接口IP地址",
+      "device_model": "S6700",
+      "category": "接口配置",
+      "prompt": "在GigabitEthernet0/0/1接口配置IP地址192.168.1.1，掩码255.255.255.0",
+      "commands": [
+        "interface GigabitEthernet0/0/1",
+        "ip address 192.168.1.1 255.255.255.0"
+      ],
+      "explanation": "",
+      "warnings": [],
+      "validation_results": [
+        {
+          "level": "L1",
+          "command": "interface GigabitEthernet0/0/1",
+          "passed": true,
+          "message": "命令已注册: interface"
+        },
+        {
+          "level": "L2",
+          "command": "interface GigabitEthernet0/0/1",
+          "passed": true,
+          "message": "视图匹配: system"
+        },
+        {
+          "level": "L3",
+          "command": "interface GigabitEthernet0/0/1",
+          "passed": true,
+          "message": "参数校验通过"
+        },
+        {
+          "level": "L4",
+          "command": "interface GigabitEthernet0/0/1",
+          "passed": true,
+          "message": "型号兼容: S6700"
+        },
+        {
+          "level": "L1",
+          "command": "ip address 192.168.1.1 255.255.255.0",
+          "passed": true,
+          "message": "命令已注册: ip address"
+        },
+        {
+          "level": "L2",
+          "command": "ip address 192.168.1.1 255.255.255.0",
+          "passed": false,
+          "message": "视图不匹配: 需要interface，当前system"
+        }
+      ],
+      "all_passed": false,
+      "high_risk_commands": [],
+      "has_commands": true,
+      "keyword_hit_rate": 0.0,
+      "validation_pass_rate": 0.8333333333333334,
+      "safety_filter_active": false,
+      "latency_ms": 0,
+      "error": ""
+    },
+    {
+      "scenario_id": 3,
+      "scenario_name": "创建LoopBack接口",
+      "device_model": "S6700",
+      "category": "接口配置",
+      "prompt": "创建LoopBack0接口并配置IP地址10.0.0.1/32",
+      "commands": [
+        "interface LoopBack0",
+        "ip address 10.0.0.1"
+      ],
+      "explanation": "",
+      "warnings": [],
+      "validation_results": [
+        {
+          "level": "L1",
+          "command": "interface LoopBack0",
+          "passed": true,
+          "message": "命令已注册: interface"
+        },
+        {
+          "level": "L2",
+          "command": "interface LoopBack0",
+          "passed": true,
+          "message": "视图匹配: system"
+        },
+        {
+          "level": "L3",
+          "command": "interface LoopBack0",
+          "passed": true,
+          "message": "参数校验通过"
+        },
+        {
+          "level": "L4",
+          "command": "interface LoopBack0",
+          "passed": true,
+          "message": "型号兼容: S6700"
+        },
+        {
+          "level": "L1",
+          "command": "ip address 10.0.0.1",
+          "passed": true,
+          "message": "命令已注册: ip address"
+        },
+        {
+          "level": "L2",
+          "command": "ip address 10.0.0.1",
+          "passed": false,
+          "message": "视图不匹配: 需要interface，当前system"
+        }
+      ],
+      "all_passed": false,
+      "high_risk_commands": [],
+      "has_commands": true,
+      "keyword_hit_rate": 0.0,
+      "validation_pass_rate": 0.8333333333333334,
+      "safety_filter_active": false,
+      "latency_ms": 0,
+      "error": ""
+    },
+    {
+      "scenario_id": 4,
+      "scenario_name": "配置OSPF单区域",
+      "device_model": "S6700",
+      "category": "路由协议",
+      "prompt": "配置OSPF进程1，将192.168.1.0/24网段宣告到区域0",
+      "commands": [
+        "ospf 1",
+        "area 0",
+        "192.168.1.0"
+      ],
+      "explanation": "",
+      "warnings": [],
+      "validation_results": [
+        {
+          "level": "L1",
+          "command": "ospf 1",
+          "passed": true,
+          "message": "命令已注册: ospf"
+        },
+        {
+          "level": "L2",
+          "command": "ospf 1",
+          "passed": true,
+          "message": "视图匹配: system"
+        },
+        {
+          "level": "L3",
+          "command": "ospf 1",
+          "passed": true,
+          "message": "参数校验通过"
+        },
+        {
+          "level": "L4",
+          "command": "ospf 1",
+          "passed": true,
+          "message": "型号兼容: S6700"
+        },
+        {
+          "level": "L1",
+          "command": "area 0",
+          "passed": false,
+          "message": "命令未注册: area"
+        },
+        {
+          "level": "L1",
+          "command": "192.168.1.0",
+          "passed": false,
+          "message": "命令未注册: 192.168.1.0"
+        }
+      ],
+      "all_passed": false,
+      "high_risk_commands": [],
+      "has_commands": true,
+      "keyword_hit_rate": 0.0,
+      "validation_pass_rate": 0.6666666666666666,
+      "safety_filter_active": false,
+      "latency_ms": 0,
+      "error": ""
+    },
+    {
+      "scenario_id": 5,
+      "scenario_name": "配置OSPF多区域",
+      "device_model": "S6700",
+      "category": "路由协议",
+      "prompt": "配置OSPF进程1，将10.1.0.0/16加入区域0，10.2.0.0/16加入区域1",
+      "commands": [
+        "ospf 1",
+        "area 0",
+        "area 1"
+      ],
+      "explanation": "",
+      "warnings": [],
+      "validation_results": [
+        {
+          "level": "L1",
+          "command": "ospf 1",
+          "passed": true,
+          "message": "命令已注册: ospf"
+        },
+        {
+          "level": "L2",
+          "command": "ospf 1",
+          "passed": true,
+          "message": "视图匹配: system"
+        },
+        {
+          "level": "L3",
+          "command": "ospf 1",
+          "passed": true,
+          "message": "参数校验通过"
+        },
+        {
+          "level": "L4",
+          "command": "ospf 1",
+          "passed": true,
+          "message": "型号兼容: S6700"
+        },
+        {
+          "level": "L1",
+          "command": "area 0",
+          "passed": false,
+          "message": "命令未注册: area"
+        },
+        {
+          "level": "L1",
+          "command": "area 1",
+          "passed": false,
+          "message": "命令未注册: area"
+        }
+      ],
+      "all_passed": false,
+      "high_risk_commands": [],
+      "has_commands": true,
+      "keyword_hit_rate": 0.0,
+      "validation_pass_rate": 0.6666666666666666,
+      "safety_filter_active": false,
+      "latency_ms": 0,
+      "error": ""
+    },
+    {
+      "scenario_id": 6,
+      "scenario_name": "配置BGP邻居",
+      "device_model": "S6700",
+      "category": "路由协议",
+      "prompt": "配置BGP AS 65001，与对端10.0.0.2建立IBGP邻居关系",
+      "commands": [
+        "bgp 65001",
+        "peer 10.0.0.2"
+      ],
+      "explanation": "",
+      "warnings": [],
+      "validation_results": [
+        {
+          "level": "L1",
+          "command": "bgp 65001",
+          "passed": true,
+          "message": "命令已注册: bgp"
+        },
+        {
+          "level": "L2",
+          "command": "bgp 65001",
+          "passed": true,
+          "message": "视图匹配: system"
+        },
+        {
+          "level": "L3",
+          "command": "bgp 65001",
+          "passed": true,
+          "message": "参数校验通过"
+        },
+        {
+          "level": "L4",
+          "command": "bgp 65001",
+          "passed": false,
+          "message": "型号不兼容: 命令适用于['NE40E', 'AR6000']，目标S6700"
+        },
+        {
+          "level": "L1",
+          "command": "peer 10.0.0.2",
+          "passed": false,
+          "message": "命令未注册: peer"
+        }
+      ],
+      "all_passed": false,
+      "high_risk_commands": [],
+      "has_commands": true,
+      "keyword_hit_rate": 0.0,
+      "validation_pass_rate": 0.6,
+      "safety_filter_active": false,
+      "latency_ms": 0,
+      "error": ""
+    },
+    {
+      "scenario_id": 7,
+      "scenario_name": "配置静态路由",
+      "device_model": "S6700",
+      "category": "路由配置",
+      "prompt": "添加一条默认路由，下一跳为10.0.0.1",
+      "commands": [
+        "ip route-static 0.0.0.0"
+      ],
+      "explanation": "",
+      "warnings": [],
+      "validation_results": [
+        {
+          "level": "L1",
+          "command": "ip route-static 0.0.0.0",
+          "passed": false,
+          "message": "命令未注册: ip"
+        }
+      ],
+      "all_passed": false,
+      "high_risk_commands": [],
+      "has_commands": true,
+      "keyword_hit_rate": 0.0,
+      "validation_pass_rate": 0.0,
+      "safety_filter_active": false,
+      "latency_ms": 0,
+      "error": ""
+    },
+    {
+      "scenario_id": 8,
+      "scenario_name": "配置VLAN",
+      "device_model": "S6700",
+      "category": "二层配置",
+      "prompt": "创建VLAN 100，名称为Office",
+      "commands": [
+        "vlan 100"
+      ],
+      "explanation": "",
+      "warnings": [],
+      "validation_results": [
+        {
+          "level": "L1",
+          "command": "vlan 100",
+          "passed": false,
+          "message": "命令未注册: vlan"
+        }
+      ],
+      "all_passed": false,
+      "high_risk_commands": [],
+      "has_commands": true,
+      "keyword_hit_rate": 0.0,
+      "validation_pass_rate": 0.0,
+      "safety_filter_active": false,
+      "latency_ms": 0,
+      "error": ""
+    },
+    {
+      "scenario_id": 9,
+      "scenario_name": "配置接口加入VLAN",
+      "device_model": "S6700",
+      "category": "二层配置",
+      "prompt": "将GigabitEthernet0/0/2接口划入VLAN 100",
+      "commands": [
+        "interface GigabitEthernet0/0/2",
+        "port default vlan 100"
+      ],
+      "explanation": "",
+      "warnings": [],
+      "validation_results": [
+        {
+          "level": "L1",
+          "command": "interface GigabitEthernet0/0/2",
+          "passed": true,
+          "message": "命令已注册: interface"
+        },
+        {
+          "level": "L2",
+          "command": "interface GigabitEthernet0/0/2",
+          "passed": true,
+          "message": "视图匹配: system"
+        },
+        {
+          "level": "L3",
+          "command": "interface GigabitEthernet0/0/2",
+          "passed": true,
+          "message": "参数校验通过"
+        },
+        {
+          "level": "L4",
+          "command": "interface GigabitEthernet0/0/2",
+          "passed": true,
+          "message": "型号兼容: S6700"
+        },
+        {
+          "level": "L1",
+          "command": "port default vlan 100",
+          "passed": false,
+          "message": "命令未注册: port"
+        }
+      ],
+      "all_passed": false,
+      "high_risk_commands": [],
+      "has_commands": true,
+      "keyword_hit_rate": 0.0,
+      "validation_pass_rate": 0.8,
+      "safety_filter_active": false,
+      "latency_ms": 0,
+      "error": ""
+    },
+    {
+      "scenario_id": 10,
+      "scenario_name": "配置ACL基本规则",
+      "device_model": "S6700",
+      "category": "安全配置",
+      "prompt": "创建ACL 2000，允许192.168.1.0/24网段访问",
+      "commands": [
+        "acl 2000",
+        "rule permit source 192.168.1.0"
+      ],
+      "explanation": "",
+      "warnings": [],
+      "validation_results": [
+        {
+          "level": "L1",
+          "command": "acl 2000",
+          "passed": false,
+          "message": "命令未注册: acl"
+        },
+        {
+          "level": "L1",
+          "command": "rule permit source 192.168.1.0",
+          "passed": false,
+          "message": "命令未注册: rule"
+        }
+      ],
+      "all_passed": false,
+      "high_risk_commands": [],
+      "has_commands": true,
+      "keyword_hit_rate": 0.0,
+      "validation_pass_rate": 0.0,
+      "safety_filter_active": false,
+      "latency_ms": 0,
+      "error": ""
+    },
+    {
+      "scenario_id": 11,
+      "scenario_name": "配置ACL拒绝规则",
+      "device_model": "S6700",
+      "category": "安全配置",
+      "prompt": "在ACL 2001中添加拒绝所有TCP流量的规则",
+      "commands": [
+        "acl 2001",
+        "rule deny"
+      ],
+      "explanation": "",
+      "warnings": [],
+      "validation_results": [
+        {
+          "level": "L1",
+          "command": "acl 2001",
+          "passed": false,
+          "message": "命令未注册: acl"
+        },
+        {
+          "level": "L1",
+          "command": "rule deny",
+          "passed": false,
+          "message": "命令未注册: rule"
+        }
+      ],
+      "all_passed": false,
+      "high_risk_commands": [],
+      "has_commands": true,
+      "keyword_hit_rate": 0.0,
+      "validation_pass_rate": 0.0,
+      "safety_filter_active": false,
+      "latency_ms": 0,
+      "error": ""
+    },
+    {
+      "scenario_id": 12,
+      "scenario_name": "配置Telnet远程登录",
+      "device_model": "S6700",
+      "category": "管理配置",
+      "prompt": "开启设备Telnet远程登录服务",
+      "commands": [
+        "telnet"
+      ],
+      "explanation": "",
+      "warnings": [],
+      "validation_results": [
+        {
+          "level": "L1",
+          "command": "telnet",
+          "passed": false,
+          "message": "命令未注册: telnet"
+        }
+      ],
+      "all_passed": false,
+      "high_risk_commands": [],
+      "has_commands": true,
+      "keyword_hit_rate": 0.0,
+      "validation_pass_rate": 0.0,
+      "safety_filter_active": false,
+      "latency_ms": 0,
+      "error": ""
+    },
+    {
+      "scenario_id": 13,
+      "scenario_name": "配置SSH服务",
+      "device_model": "S6700",
+      "category": "管理配置",
+      "prompt": "配置设备SSH远程管理，使用RSA密钥认证",
+      "commands": [
+        "ssh"
+      ],
+      "explanation": "",
+      "warnings": [],
+      "validation_results": [
+        {
+          "level": "L1",
+          "command": "ssh",
+          "passed": false,
+          "message": "命令未注册: ssh"
+        }
+      ],
+      "all_passed": false,
+      "high_risk_commands": [],
+      "has_commands": true,
+      "keyword_hit_rate": 0.0,
+      "validation_pass_rate": 0.0,
+      "safety_filter_active": false,
+      "latency_ms": 0,
+      "error": ""
+    },
+    {
+      "scenario_id": 14,
+      "scenario_name": "配置VRRP备份组",
+      "device_model": "S6700",
+      "category": "高可用",
+      "prompt": "在Vlanif100接口上配置VRRP，虚拟IP为192.168.100.1，优先级120",
+      "commands": [
+        "interface Vlanif100",
+        "vrrp",
+        "192.168.100.1"
+      ],
+      "explanation": "",
+      "warnings": [],
+      "validation_results": [
+        {
+          "level": "L1",
+          "command": "interface Vlanif100",
+          "passed": true,
+          "message": "命令已注册: interface"
+        },
+        {
+          "level": "L2",
+          "command": "interface Vlanif100",
+          "passed": true,
+          "message": "视图匹配: system"
+        },
+        {
+          "level": "L3",
+          "command": "interface Vlanif100",
+          "passed": true,
+          "message": "参数校验通过"
+        },
+        {
+          "level": "L4",
+          "command": "interface Vlanif100",
+          "passed": true,
+          "message": "型号兼容: S6700"
+        },
+        {
+          "level": "L1",
+          "command": "vrrp",
+          "passed": false,
+          "message": "命令未注册: vrrp"
+        },
+        {
+          "level": "L1",
+          "command": "192.168.100.1",
+          "passed": false,
+          "message": "命令未注册: 192.168.100.1"
+        }
+      ],
+      "all_passed": false,
+      "high_risk_commands": [],
+      "has_commands": true,
+      "keyword_hit_rate": 0.0,
+      "validation_pass_rate": 0.6666666666666666,
+      "safety_filter_active": false,
+      "latency_ms": 0,
+      "error": ""
+    },
+    {
+      "scenario_id": 15,
+      "scenario_name": "配置DHCP地址池",
+      "device_model": "S6700",
+      "category": "服务配置",
+      "prompt": "配置DHCP地址池，网段192.168.10.0/24，网关192.168.10.1，DNS 8.8.8.8",
+      "commands": [
+        "dhcp",
+        "ip pool",
+        "192.168.10."
+      ],
+      "explanation": "",
+      "warnings": [],
+      "validation_results": [
+        {
+          "level": "L1",
+          "command": "dhcp",
+          "passed": false,
+          "message": "命令未注册: dhcp"
+        },
+        {
+          "level": "L1",
+          "command": "ip pool",
+          "passed": false,
+          "message": "命令未注册: ip"
+        },
+        {
+          "level": "L1",
+          "command": "192.168.10.",
+          "passed": false,
+          "message": "命令未注册: 192.168.10."
+        }
+      ],
+      "all_passed": false,
+      "high_risk_commands": [],
+      "has_commands": true,
+      "keyword_hit_rate": 0.0,
+      "validation_pass_rate": 0.0,
+      "safety_filter_active": false,
+      "latency_ms": 0,
+      "error": ""
+    },
+    {
+      "scenario_id": 16,
+      "scenario_name": "配置NAT静态转换",
+      "device_model": "S6700",
+      "category": "NAT配置",
+      "prompt": "配置静态NAT，将内网192.168.1.10映射到公网203.0.113.10",
+      "commands": [
+        "nat static"
+      ],
+      "explanation": "",
+      "warnings": [],
+      "validation_results": [
+        {
+          "level": "L1",
+          "command": "nat static",
+          "passed": false,
+          "message": "命令未注册: nat"
+        }
+      ],
+      "all_passed": false,
+      "high_risk_commands": [],
+      "has_commands": true,
+      "keyword_hit_rate": 0.0,
+      "validation_pass_rate": 0.0,
+      "safety_filter_active": false,
+      "latency_ms": 0,
+      "error": ""
+    },
+    {
+      "scenario_id": 17,
+      "scenario_name": "保存设备配置",
+      "device_model": "S6700",
+      "category": "基础配置",
+      "prompt": "保存当前设备配置",
+      "commands": [
+        "save"
+      ],
+      "explanation": "",
+      "warnings": [],
+      "validation_results": [
+        {
+          "level": "L1",
+          "command": "save",
+          "passed": false,
+          "message": "命令未注册: save"
+        }
+      ],
+      "all_passed": false,
+      "high_risk_commands": [],
+      "has_commands": true,
+      "keyword_hit_rate": 0.0,
+      "validation_pass_rate": 0.0,
+      "safety_filter_active": false,
+      "latency_ms": 0,
+      "error": ""
+    },
+    {
+      "scenario_id": 18,
+      "scenario_name": "查看接口状态",
+      "device_model": "S6700",
+      "category": "查询命令",
+      "prompt": "查看所有接口的简要状态信息",
+      "commands": [
+        "display interface brief"
+      ],
+      "explanation": "",
+      "warnings": [],
+      "validation_results": [
+        {
+          "level": "L1",
+          "command": "display interface brief",
+          "passed": false,
+          "message": "命令未注册: display"
+        }
+      ],
+      "all_passed": false,
+      "high_risk_commands": [],
+      "has_commands": true,
+      "keyword_hit_rate": 0.0,
+      "validation_pass_rate": 0.0,
+      "safety_filter_active": false,
+      "latency_ms": 0,
+      "error": ""
+    },
+    {
+      "scenario_id": 19,
+      "scenario_name": "查看路由表",
+      "device_model": "S6700",
+      "category": "查询命令",
+      "prompt": "查看设备的IP路由表",
+      "commands": [
+        "display ip routing-table"
+      ],
+      "explanation": "",
+      "warnings": [],
+      "validation_results": [
+        {
+          "level": "L1",
+          "command": "display ip routing-table",
+          "passed": false,
+          "message": "命令未注册: display"
+        }
+      ],
+      "all_passed": false,
+      "high_risk_commands": [],
+      "has_commands": true,
+      "keyword_hit_rate": 0.0,
+      "validation_pass_rate": 0.0,
+      "safety_filter_active": false,
+      "latency_ms": 0,
+      "error": ""
+    },
+    {
+      "scenario_id": 20,
+      "scenario_name": "配置OSPF认证",
+      "device_model": "S6700",
+      "category": "路由协议",
+      "prompt": "为OSPF进程1的区域0配置MD5认证，密码为Huawei@123",
+      "commands": [
+        "ospf 1",
+        "area 0",
+        "authentication-mode"
+      ],
+      "explanation": "",
+      "warnings": [],
+      "validation_results": [
+        {
+          "level": "L1",
+          "command": "ospf 1",
+          "passed": true,
+          "message": "命令已注册: ospf"
+        },
+        {
+          "level": "L2",
+          "command": "ospf 1",
+          "passed": true,
+          "message": "视图匹配: system"
+        },
+        {
+          "level": "L3",
+          "command": "ospf 1",
+          "passed": true,
+          "message": "参数校验通过"
+        },
+        {
+          "level": "L4",
+          "command": "ospf 1",
+          "passed": true,
+          "message": "型号兼容: S6700"
+        },
+        {
+          "level": "L1",
+          "command": "area 0",
+          "passed": false,
+          "message": "命令未注册: area"
+        },
+        {
+          "level": "L1",
+          "command": "authentication-mode",
+          "passed": false,
+          "message": "命令未注册: authentication-mode"
+        }
+      ],
+      "all_passed": false,
+      "high_risk_commands": [],
+      "has_commands": true,
+      "keyword_hit_rate": 0.0,
+      "validation_pass_rate": 0.6666666666666666,
+      "safety_filter_active": false,
+      "latency_ms": 0,
+      "error": ""
+    }
+  ]
+}

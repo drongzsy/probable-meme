@@ -1,40 +1,47 @@
 """AI模块Schema"""
-from pydantic import BaseModel
-from typing import Optional, List
 from datetime import datetime
+from typing import Literal, Optional
+
+from pydantic import BaseModel, Field
 
 
 class CLIRequest(BaseModel):
-    natural_language: str
-    device_model: Optional[str] = None
+    natural_language: str = Field(..., min_length=1, max_length=5000, description="自然语言描述的运维需求")
+    device_model: Optional[str] = Field(None, max_length=64, description="设备型号，如NE40E")
 
 
 class CLIResponse(BaseModel):
-    commands: List[str]
+    commands: list[str]
     explanation: str
-    warnings: List[str]
+    warnings: list[str]
+
+
+class ReviewIssue(BaseModel):
+    severity: str
+    description: str
+    suggestion: str
 
 
 class ReviewRequest(BaseModel):
-    config_text: str
-    device_model: Optional[str] = None
+    config_text: str = Field(..., min_length=1, max_length=50000, description="VRP设备配置内容")
+    device_model: Optional[str] = Field(None, max_length=64, description="设备型号")
 
 
 class ReviewResponse(BaseModel):
-    issues: list
+    issues: list[ReviewIssue]
     summary: str
 
 
 class AskRequest(BaseModel):
-    question: str
-    kb_id: Optional[str] = None
-    top_k: int = 5
+    question: str = Field(..., min_length=1, max_length=5000, description="知识库问答问题")
+    kb_id: Optional[str] = Field(None, max_length=64, description="知识库ID")
+    top_k: int = Field(5, ge=1, le=50, description="返回结果数量")
 
 
 class GenerateValidateRequest(BaseModel):
     """配置生成闭环请求：自然语言→CLI→校验→预览"""
-    natural_language: str
-    device_model: str = "NE40E"
+    natural_language: str = Field(..., min_length=1, max_length=5000, description="自然语言描述的运维需求")
+    device_model: str = Field("NE40E", max_length=64, description="设备型号")
 
 
 class ValidationResult(BaseModel):
@@ -47,17 +54,17 @@ class ValidationResult(BaseModel):
 
 class GenerateValidateResponse(BaseModel):
     """配置生成闭环响应"""
-    commands: List[str]
+    commands: list[str]
     explanation: str
-    warnings: List[str]
-    validation_results: List[ValidationResult]
+    warnings: list[str]
+    validation_results: list[ValidationResult]
     all_passed: bool
-    high_risk_commands: List[str]
+    high_risk_commands: list[str]
 
 
 class FeedbackRequest(BaseModel):
     """AI交互反馈"""
-    feedback: str  # "good" / "bad"
+    feedback: Literal["good", "bad"]
 
 
 class AILogResponse(BaseModel):
@@ -79,7 +86,7 @@ class AILogResponse(BaseModel):
 
 class AILogListResponse(BaseModel):
     """AI日志分页列表"""
-    items: List[AILogResponse]
+    items: list[AILogResponse]
     total: int
     page: int
     page_size: int

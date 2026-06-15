@@ -11,6 +11,11 @@ const routes = [
       { path: 'topology', name: '拓扑可视化', component: () => import('../views/device/TopologyView.vue') },
       { path: 'webssh/:deviceId?', name: 'WebSSH终端', component: () => import('../views/device/WebSSHView.vue') },
       { path: 'ai', name: 'AI助手', component: () => import('../views/ai/AIAssistantView.vue') },
+      { path: 'knowledge', name: '知识库管理', component: () => import('../views/ai/KnowledgeView.vue') },
+      { path: 'deploy', name: '配置下发', component: () => import('../views/deploy/DeployCenterView.vue') },
+      { path: 'config-versions', name: '配置版本', component: () => import('../views/deploy/ConfigVersionView.vue') },
+      { path: 'monitor', name: '监控大盘', component: () => import('../views/monitor/MonitorDashboardView.vue') },
+      { path: 'alarms', name: '告警管理', component: () => import('../views/monitor/AlarmView.vue') },
     ]
   }
 ]

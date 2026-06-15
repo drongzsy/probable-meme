@@ -1,7 +1,17 @@
 """LLMService单元测试"""
 import json
 import pytest
-from unittest.mock import AsyncMock, MagicMock, patch, PropertyMock
+from unittest.mock import AsyncMock, MagicMock, patch
+
+
+def _make_mock_provider(response: str = None):
+    """创建带name属性的mock provider"""
+    provider = AsyncMock()
+    provider.__class__.__name__ = "MockProvider"
+    provider.name = "MockProvider"
+    if response is not None:
+        provider.generate.return_value = response
+    return provider
 
 
 class TestLLMServiceGenerateCLI:
@@ -11,13 +21,11 @@ class TestLLMServiceGenerateCLI:
     @patch("modules.ai_text.llm_service.create_llm_provider")
     async def test_generate_cli_basic(self, mock_factory, mock_db):
         """基本CLI生成测试"""
-        provider = AsyncMock()
-        provider.__class__.__name__ = "MockProvider"
-        provider.generate.return_value = json.dumps({
+        provider = _make_mock_provider(json.dumps({
             "commands": ["sysname CoreRouter01"],
             "explanation": "修改主机名",
             "warnings": [],
-        })
+        }))
         mock_factory.return_value = provider
 
         from modules.ai_text.llm_service import LLMService
@@ -32,13 +40,11 @@ class TestLLMServiceGenerateCLI:
     @patch("modules.ai_text.llm_service.create_llm_provider")
     async def test_generate_cli_safety_filter(self, mock_factory, mock_db):
         """安全过滤测试：拦截危险命令"""
-        provider = AsyncMock()
-        provider.__class__.__name__ = "MockProvider"
-        provider.generate.return_value = json.dumps({
+        provider = _make_mock_provider(json.dumps({
             "commands": ["sysname TestDevice", "format flash:"],
             "explanation": "测试",
             "warnings": [],
-        })
+        }))
         mock_factory.return_value = provider
 
         from modules.ai_text.llm_service import LLMService
@@ -53,9 +59,7 @@ class TestLLMServiceGenerateCLI:
     @patch("modules.ai_text.llm_service.create_llm_provider")
     async def test_generate_cli_json_parse_error(self, mock_factory, mock_db):
         """LLM返回非法JSON时的降级处理"""
-        provider = AsyncMock()
-        provider.__class__.__name__ = "MockProvider"
-        provider.generate.return_value = "这不是JSON格式的回复"
+        provider = _make_mock_provider("这不是JSON格式的回复")
         mock_factory.return_value = provider
 
         from modules.ai_text.llm_service import LLMService
@@ -73,13 +77,11 @@ class TestLLMServiceGenerateAndValidate:
     @patch("modules.ai_text.llm_service.create_llm_provider")
     async def test_generate_and_validate_basic(self, mock_factory, mock_db):
         """基本闭环测试：生成+校验"""
-        provider = AsyncMock()
-        provider.__class__.__name__ = "MockProvider"
-        provider.generate.return_value = json.dumps({
+        provider = _make_mock_provider(json.dumps({
             "commands": ["sysname CoreRouter01"],
             "explanation": "修改主机名",
             "warnings": [],
-        })
+        }))
         mock_factory.return_value = provider
 
         from modules.ai_text.llm_service import LLMService
@@ -96,13 +98,11 @@ class TestLLMServiceGenerateAndValidate:
     @patch("modules.ai_text.llm_service.create_llm_provider")
     async def test_generate_and_validate_with_warnings(self, mock_factory, mock_db):
         """校验失败场景：命令参数不合法"""
-        provider = AsyncMock()
-        provider.__class__.__name__ = "MockProvider"
-        provider.generate.return_value = json.dumps({
+        provider = _make_mock_provider(json.dumps({
             "commands": ["ip address not-an-ip"],
             "explanation": "测试",
             "warnings": [],
-        })
+        }))
         mock_factory.return_value = provider
 
         from modules.ai_text.llm_service import LLMService
@@ -116,13 +116,11 @@ class TestLLMServiceGenerateAndValidate:
     @patch("modules.ai_text.llm_service.create_llm_provider")
     async def test_generate_and_validate_high_risk_blocked(self, mock_factory, mock_db):
         """高危命令拦截测试"""
-        provider = AsyncMock()
-        provider.__class__.__name__ = "MockProvider"
-        provider.generate.return_value = json.dumps({
+        provider = _make_mock_provider(json.dumps({
             "commands": ["reset saved-configuration"],
             "explanation": "重置配置",
             "warnings": [],
-        })
+        }))
         mock_factory.return_value = provider
 
         from modules.ai_text.llm_service import LLMService
@@ -141,13 +139,13 @@ class TestLLMServiceLogs:
     @patch("modules.ai_text.llm_service.create_llm_provider")
     async def test_set_feedback(self, mock_factory, mock_db):
         """设置反馈测试"""
-        provider = AsyncMock()
-        provider.__class__.__name__ = "MockProvider"
+        provider = _make_mock_provider()
         mock_factory.return_value = provider
 
         # 模拟数据库查询返回
         mock_log = MagicMock()
         mock_log.feedback = None
+        mock_log.user_id = 1
         mock_result = MagicMock()
         mock_result.scalar_one_or_none.return_value = mock_log
         mock_db.execute.return_value = mock_result
@@ -163,8 +161,7 @@ class TestLLMServiceLogs:
     @patch("modules.ai_text.llm_service.create_llm_provider")
     async def test_set_feedback_not_found(self, mock_factory, mock_db):
         """设置反馈 - 日志不存在"""
-        provider = AsyncMock()
-        provider.__class__.__name__ = "MockProvider"
+        provider = _make_mock_provider()
         mock_factory.return_value = provider
 
         mock_result = MagicMock()
@@ -179,10 +176,42 @@ class TestLLMServiceLogs:
 
     @pytest.mark.asyncio
     @patch("modules.ai_text.llm_service.create_llm_provider")
+    async def test_set_feedback_wrong_owner(self, mock_factory, mock_db):
+        """设置反馈 - 非日志所有者"""
+        provider = _make_mock_provider()
+        mock_factory.return_value = provider
+
+        mock_log = MagicMock()
+        mock_log.feedback = None
+        mock_log.user_id = 999  # different user
+        mock_result = MagicMock()
+        mock_result.scalar_one_or_none.return_value = mock_log
+        mock_db.execute.return_value = mock_result
+
+        from modules.ai_text.llm_service import LLMService
+        service = LLMService(db=mock_db, user_id=1)
+        success = await service.set_feedback(1, "bad")
+
+        assert success is False
+
+    @pytest.mark.asyncio
+    @patch("modules.ai_text.llm_service.create_llm_provider")
+    async def test_set_feedback_invalid_value(self, mock_factory, mock_db):
+        """设置反馈 - 无效值"""
+        provider = _make_mock_provider()
+        mock_factory.return_value = provider
+
+        from modules.ai_text.llm_service import LLMService
+        service = LLMService(db=mock_db, user_id=1)
+
+        with pytest.raises(ValueError, match="feedback must be"):
+            await service.set_feedback(1, "invalid")
+
+    @pytest.mark.asyncio
+    @patch("modules.ai_text.llm_service.create_llm_provider")
     async def test_get_logs(self, mock_factory, mock_db):
         """查询日志测试"""
-        provider = AsyncMock()
-        provider.__class__.__name__ = "MockProvider"
+        provider = _make_mock_provider()
         mock_factory.return_value = provider
 
         # 模拟count查询

@@ -1,23 +1,13 @@
 """RAG Web UI API客户端"""
-import os
 import time
+from typing import Optional
+
 import httpx
-from pathlib import Path
-from dotenv import load_dotenv
+
+from core.config import get_settings
 from core.logger import get_logger
 
 logger = get_logger("ai")
-
-# 加载 .env 文件
-_env_path = Path(__file__).resolve().parents[2] / ".env"
-load_dotenv(_env_path)
-
-# 从环境变量读取配置
-RAG_BASE_URL = os.getenv("RAG_BASE_URL", "http://localhost:80")
-RAG_USERNAME = os.getenv("RAG_USERNAME", "admin")
-RAG_PASSWORD = os.getenv("RAG_PASSWORD", "")
-RAG_JWT_TOKEN = os.getenv("RAG_JWT_TOKEN", "")
-RAG_DEFAULT_KB_ID = os.getenv("RAG_DEFAULT_KB_ID", "1")
 
 
 class RAGWebUIClient:
@@ -25,19 +15,34 @@ class RAGWebUIClient:
 
     def __init__(
         self,
-        base_url: str = None,
-        jwt_token: str = None,
+        base_url: Optional[str] = None,
+        jwt_token: Optional[str] = None,
     ):
-        self.base_url = (base_url if base_url is not None else RAG_BASE_URL).rstrip("/")
-        self.jwt_token = jwt_token if jwt_token is not None else RAG_JWT_TOKEN
+        settings = get_settings()
+        self.base_url = (base_url or "http://localhost:80").rstrip("/")
+        self.jwt_token = jwt_token or ""
         self._token_expires_at: float = 0
-        self._client = httpx.AsyncClient(timeout=30, follow_redirects=True)
+        self._client: Optional[httpx.AsyncClient] = None
+        self._username = getattr(settings, "rag_username", "admin")
+        self._password = getattr(settings, "rag_password", "")
+        self._default_kb_id = getattr(settings, "rag_default_kb_id", "1")
+
+    async def _ensure_client(self) -> httpx.AsyncClient:
+        if self._client is None:
+            self._client = httpx.AsyncClient(timeout=30, follow_redirects=False)
+        return self._client
 
     async def __aenter__(self):
+        await self._ensure_client()
         return self
 
     async def __aexit__(self, *args):
-        await self._client.aclose()
+        await self.close()
+
+    async def close(self):
+        if self._client is not None:
+            await self._client.aclose()
+            self._client = None
 
     def _get_headers(self) -> dict:
         """获取认证头"""
@@ -50,34 +55,69 @@ class RAGWebUIClient:
         """确保JWT Token有效，过期自动重新登录"""
         if self.jwt_token and time.time() < self._token_expires_at:
             return
-        await self.login(RAG_USERNAME, RAG_PASSWORD)
+        await self.login(self._username, self._password)
+
+    async def _request(
+        self,
+        method: str,
+        url: str,
+        **kwargs,
+    ) -> dict:
+        """统一请求方法，自动处理认证和错误"""
+        client = await self._ensure_client()
+        await self._ensure_token()
+        headers = self._get_headers()
+        if "headers" in kwargs:
+            headers.update(kwargs.pop("headers"))
+        try:
+            resp = await client.request(method, url, headers=headers, **kwargs)
+            resp.raise_for_status()
+            return resp.json()
+        except httpx.HTTPStatusError as e:
+            logger.error("rag_api_error", url=url, status=e.response.status_code)
+            raise
+        except httpx.RequestError as e:
+            logger.error("rag_request_error", url=url, error=str(e))
+            raise
+
+    @property
+    def default_kb_id(self) -> str:
+        return self._default_kb_id
 
     async def health_check(self) -> bool:
         """检查RAG服务健康状态"""
         try:
-            resp = await self._client.get(
-                f"{self.base_url}/api/health",
-                timeout=5
-            )
+            client = await self._ensure_client()
+            resp = await client.get(f"{self.base_url}/api/health", timeout=5)
             return resp.status_code == 200
         except Exception as e:
             logger.warning(f"RAG health check failed: {e}")
             return False
 
-    async def login(self, username: str = None, password: str = None) -> dict:
+    async def login(
+        self, username: Optional[str] = None, password: Optional[str] = None
+    ) -> dict:
         """登录获取JWT Token，自动解析过期时间"""
-        username = username or RAG_USERNAME
-        password = password or RAG_PASSWORD
-        resp = await self._client.post(
-            f"{self.base_url}/api/auth/token",
-            data={"username": username, "password": password}
-        )
-        resp.raise_for_status()
+        client = await self._ensure_client()
+        username = username or self._username
+        password = password or self._password
+        try:
+            resp = await client.post(
+                f"{self.base_url}/api/auth/token",
+                data={"username": username, "password": password},
+            )
+            resp.raise_for_status()
+        except httpx.HTTPStatusError as e:
+            logger.error("rag_login_failed", status=e.response.status_code)
+            raise RuntimeError(f"RAG login failed: {e.response.status_code}") from e
+
         data = resp.json()
         self.jwt_token = data.get("access_token", "")
         # 解析JWT过期时间（提前5分钟刷新）
         try:
-            import base64, json
+            import base64
+            import json
+
             payload_b64 = self.jwt_token.split(".")[1]
             payload_b64 += "=" * (-len(payload_b64) % 4)
             payload = json.loads(base64.urlsafe_b64decode(payload_b64))
@@ -91,155 +131,107 @@ class RAGWebUIClient:
     async def ask(
         self,
         question: str,
-        kb_id: str = None,
-        top_k: int = 5
+        kb_id: Optional[str] = None,
+        top_k: int = 5,
     ) -> dict:
         """知识库问答 - 通过检索+LLM生成"""
-        # 先检索相关文档
         search_results = await self.search(
             query=question,
-            kb_id=kb_id or RAG_DEFAULT_KB_ID,
-            top_k=top_k
+            kb_id=kb_id or self.default_kb_id,
+            top_k=top_k,
         )
-
-        # 构建上下文
-        context = "\n\n".join([
-            r.get("content", "") for r in search_results
-        ])
-
+        context = "\n\n".join([r.get("content", "") for r in search_results])
         return {
             "question": question,
             "context": context,
-            "sources": search_results
+            "sources": search_results,
         }
 
     async def search(
         self,
         query: str,
-        kb_id: str = None,
-        top_k: int = 5
+        kb_id: Optional[str] = None,
+        top_k: int = 5,
     ) -> list:
         """语义检索 - 使用test-retrieval端点"""
-        await self._ensure_token()
-        kb_id = kb_id or RAG_DEFAULT_KB_ID
-        payload = {
-            "query": query,
-            "kb_id": int(kb_id),
-            "top_k": top_k
-        }
-
-        headers = self._get_headers()
-        resp = await self._client.post(
+        kb_id = kb_id or self.default_kb_id
+        payload = {"query": query, "kb_id": int(kb_id), "top_k": top_k}
+        data = await self._request(
+            "POST",
             f"{self.base_url}/api/knowledge-base/test-retrieval",
             json=payload,
-            headers=headers
         )
-        resp.raise_for_status()
-        return resp.json().get("results", [])
+        return data.get("results", [])
 
     async def list_knowledge_bases(self) -> list:
         """获取知识库列表"""
-        await self._ensure_token()
-        headers = self._get_headers()
-        resp = await self._client.get(
-            f"{self.base_url}/api/knowledge-base",
-            headers=headers
-        )
-        resp.raise_for_status()
-        # API直接返回list
-        data = resp.json()
+        data = await self._request("GET", f"{self.base_url}/api/knowledge-base")
         return data if isinstance(data, list) else data.get("items", [])
 
     async def get_knowledge_base(self, kb_id: str) -> dict:
         """获取知识库详情"""
-        await self._ensure_token()
-        headers = self._get_headers()
-        resp = await self._client.get(
-            f"{self.base_url}/api/knowledge-base/{kb_id}",
-            headers=headers
-        )
-        resp.raise_for_status()
-        return resp.json()
+        return await self._request("GET", f"{self.base_url}/api/knowledge-base/{kb_id}")
 
     async def upload_document(
         self,
         kb_id: str,
         filename: str,
-        content: bytes
+        content: bytes,
     ) -> dict:
         """上传文档到知识库"""
+        client = await self._ensure_client()
         await self._ensure_token()
         headers = self._get_headers()
-        resp = await self._client.post(
-            f"{self.base_url}/api/knowledge-base/{kb_id}/documents/upload",
-            files={"file": (filename, content)},
-            headers=headers
-        )
-        resp.raise_for_status()
-        return resp.json()
+        try:
+            resp = await client.post(
+                f"{self.base_url}/api/knowledge-base/{kb_id}/documents/upload",
+                files={"file": (filename, content)},
+                headers=headers,
+            )
+            resp.raise_for_status()
+            return resp.json()
+        except httpx.HTTPStatusError as e:
+            logger.error("rag_upload_failed", status=e.response.status_code)
+            raise
 
-    async def list_documents(self, kb_id: str = None) -> list:
+    async def list_documents(self, kb_id: Optional[str] = None) -> list:
         """获取文档列表"""
-        await self._ensure_token()
-        kb_id = kb_id or RAG_DEFAULT_KB_ID
-        headers = self._get_headers()
-        resp = await self._client.get(
-            f"{self.base_url}/api/knowledge-base/{kb_id}/documents",
-            headers=headers
+        kb_id = kb_id or self.default_kb_id
+        data = await self._request(
+            "GET", f"{self.base_url}/api/knowledge-base/{kb_id}/documents"
         )
-        resp.raise_for_status()
-        return resp.json().get("items", [])
+        return data.get("items", [])
 
     async def delete_document(self, kb_id: str, doc_id: str) -> dict:
         """删除文档"""
-        await self._ensure_token()
-        headers = self._get_headers()
-        resp = await self._client.delete(
-            f"{self.base_url}/api/knowledge-base/{kb_id}/documents/{doc_id}",
-            headers=headers
+        return await self._request(
+            "DELETE", f"{self.base_url}/api/knowledge-base/{kb_id}/documents/{doc_id}"
         )
-        resp.raise_for_status()
-        return resp.json()
 
-    async def create_chat(self, kb_id: str = None) -> dict:
+    async def create_chat(self, kb_id: Optional[str] = None) -> dict:
         """创建对话"""
-        await self._ensure_token()
-        kb_id = kb_id or RAG_DEFAULT_KB_ID
-        headers = self._get_headers()
-        resp = await self._client.post(
+        kb_id = kb_id or self.default_kb_id
+        return await self._request(
+            "POST",
             f"{self.base_url}/api/chat",
             json={"knowledge_base_id": int(kb_id)},
-            headers=headers
         )
-        resp.raise_for_status()
-        return resp.json()
 
-    async def send_message(
-        self,
-        chat_id: str,
-        message: str
-    ) -> dict:
+    async def send_message(self, chat_id: str, message: str) -> dict:
         """发送消息到对话"""
-        await self._ensure_token()
-        headers = self._get_headers()
-        resp = await self._client.post(
+        return await self._request(
+            "POST",
             f"{self.base_url}/api/chat/{chat_id}/messages",
             json={"content": message},
-            headers=headers
         )
-        resp.raise_for_status()
-        return resp.json()
 
     async def query_external(
-        self,
-        kb_id: str,
-        query: str,
-        top_k: int = 3
+        self, kb_id: str, query: str, top_k: int = 3
     ) -> list:
         """外部API查询（OpenAPI端点）"""
-        resp = await self._client.get(
+        data = await self._request(
+            "GET",
             f"{self.base_url}/openapi/knowledge/{kb_id}/query",
-            params={"query": query, "top_k": top_k}
+            params={"query": query, "top_k": top_k},
         )
-        resp.raise_for_status()
-        return resp.json().get("results", [])
+        return data.get("results", [])

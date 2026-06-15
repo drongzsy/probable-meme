@@ -1,0 +1,20 @@
+重新启动后恢复
+
+  # 1. 启动WSL
+  wsl
+
+  # 2. 进入项目
+  cd /mnt/d/IP仿真工作台项目
+
+  # 3. 启动Docker服务
+  docker start sim-mysql sim-minio
+
+  # 4. 启动后端
+  cd backend && python3 -m uvicorn main:app --host 0.0.0.0 --port 8000 &
+
+  # 5. 启动Claude Code
+  claude
+
+  可以安全关闭WSL了。
+
+✻ Brewed for 1m 58s · 6 shells still running

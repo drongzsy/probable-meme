@@ -1,8 +1,9 @@
 """公共测试fixtures"""
-import asyncio
+import json
+
 import pytest
-from unittest.mock import AsyncMock, MagicMock, patch
-from sqlalchemy.ext.asyncio import create_async_engine, AsyncSession, async_sessionmaker
+from unittest.mock import AsyncMock, MagicMock
+from sqlalchemy.ext.asyncio import AsyncSession
 
 
 @pytest.fixture
@@ -16,6 +17,7 @@ def mock_env(monkeypatch):
     monkeypatch.setenv("LLM_TEMPERATURE", "0.3")
     monkeypatch.setenv("DATABASE_URL", "mysql+aiomysql://test:test@localhost:3307/test_db")
     monkeypatch.setenv("SECRET_KEY", "test-secret-key-for-testing-only")
+    monkeypatch.setenv("JWT_SECRET_KEY", "test-jwt-secret-key-for-testing-only")
 
 
 @pytest.fixture
@@ -23,6 +25,7 @@ def mock_provider():
     """模拟LLM Provider"""
     provider = AsyncMock()
     provider.__class__.__name__ = "MockProvider"
+    provider.name = "MockProvider"
     return provider
 
 
@@ -54,6 +57,3 @@ def sample_validate_response():
         "explanation": "配置接口IP地址",
         "warnings": [],
     })
-
-
-import json
