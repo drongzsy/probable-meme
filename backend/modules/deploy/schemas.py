@@ -1,7 +1,9 @@
 """配置下发模块Schema"""
-from pydantic import BaseModel
+from pydantic import BaseModel, field_validator
 from typing import Optional, List
 from datetime import datetime
+
+MAX_DEVICE_IDS = 50
 
 
 class DeployRequest(BaseModel):
@@ -10,6 +12,26 @@ class DeployRequest(BaseModel):
     template_id: Optional[int] = None
     change_level: str = "daily"
     engine: str = "netmiko"
+
+    @field_validator("device_ids")
+    @classmethod
+    def validate_device_ids(cls, v: list[int]) -> list[int]:
+        if not v:
+            raise ValueError("device_ids不能为空")
+        if len(v) > MAX_DEVICE_IDS:
+            raise ValueError(f"单次下发设备数不能超过{MAX_DEVICE_IDS}台")
+        if any(did <= 0 for did in v):
+            raise ValueError("device_id必须为正整数")
+        return v
+
+    @field_validator("config_content")
+    @classmethod
+    def validate_config_content(cls, v: str) -> str:
+        if not v.strip():
+            raise ValueError("config_content不能为空")
+        if len(v) > 100_000:
+            raise ValueError("config_content不能超过100KB")
+        return v
 
 
 class DeployResponse(BaseModel):
@@ -51,3 +73,16 @@ class ConfigVersionResponse(BaseModel):
 
     class Config:
         from_attributes = True
+
+
+class VerifyBatchRequest(BaseModel):
+    task_ids: List[int]
+
+
+class TemplateRenderRequest(BaseModel):
+    content: str
+    variables: Optional[dict] = None
+
+
+class TemplateValidateRequest(BaseModel):
+    content: str

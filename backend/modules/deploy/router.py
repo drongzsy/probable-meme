@@ -1,13 +1,22 @@
 """配置下发模块路由"""
-from fastapi import APIRouter, Depends, HTTPException
+import json
+from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 from core.database import get_async_session
 from core.dependencies import get_current_user
 from core.logger import get_logger
 from modules.deploy.service import DeployService
+from modules.deploy.deploy_transaction import DeployTransactionManager
+from modules.deploy.config_verifier import ConfigVerifier
+from modules.deploy.config_template_engine import ConfigTemplateEngine, TemplateRenderError
 from modules.deploy.models import DeployTask, DeployStatus, ChangeLevel, ConfigTemplate, ConfigVersion
-from modules.deploy.schemas import DeployRequest, DeployResponse, TemplateCreate, TemplateResponse, ConfigVersionResponse
+from modules.deploy.schemas import (
+    DeployRequest, DeployResponse, TemplateCreate, TemplateResponse,
+    ConfigVersionResponse, VerifyBatchRequest, TemplateRenderRequest,
+    TemplateValidateRequest,
+)
 from modules.deploy.vrp_validator import VRPValidator
 from modules.device.models import Device
 from modules.device.service import DeviceService
@@ -162,3 +171,126 @@ async def rollback_version(version_id: int, db: AsyncSession = Depends(get_async
     except Exception as e:
         logger.error(f"Rollback failed for version {version_id}: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail="回滚操作失败，请联系管理员")
+
+
+# ── P3-D2: 事务下发 + SSE + 验证 + 模板引擎 ──────────────────────────
+
+
+@router.post("/deploy/transaction", response_model=DeployResponse)
+async def create_transaction_deploy(
+    data: DeployRequest,
+    db: AsyncSession = Depends(get_async_session),
+    current_user: dict = Depends(get_current_user),
+):
+    """事务性配置下发（SELECT FOR UPDATE行锁 + 分批 + 自动回滚）"""
+    try:
+        change_level = ChangeLevel(data.change_level)
+        results = {}
+        async for event in DeployTransactionManager.execute_batch_deploy(
+            db, data.device_ids, data.config_content, data.template_id,
+            change_level, data.engine, current_user["user_id"],
+        ):
+            if event["type"] == "transaction_complete":
+                results = event
+        return results
+    except ValueError as e:
+        raise HTTPException(status_code=422, detail=str(e))
+
+
+@router.post("/deploy/transaction/stream")
+async def stream_deploy_progress(
+    data: DeployRequest,
+    db: AsyncSession = Depends(get_async_session),
+    current_user: dict = Depends(get_current_user),
+):
+    """SSE推送配置下发进度（POST接收配置内容，避免查询字符串泄露）"""
+    change_lvl = ChangeLevel(data.change_level)
+
+    async def event_generator():
+        async for event in DeployTransactionManager.execute_batch_deploy(
+            db, data.device_ids, data.config_content, data.template_id,
+            change_lvl, data.engine, current_user["user_id"],
+        ):
+            yield f"data: {json.dumps(event, ensure_ascii=False)}\n\n"
+
+    return StreamingResponse(
+        event_generator(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )
+
+
+@router.post("/deploy/tasks/{task_id}/verify")
+async def verify_deploy_task(
+    task_id: int,
+    db: AsyncSession = Depends(get_async_session),
+    current_user: dict = Depends(get_current_user),
+):
+    """验证单个下发任务的配置一致性（双写验证）"""
+    try:
+        result = await ConfigVerifier.verify_deploy(db, task_id)
+        return {
+            "device_id": result.device_id,
+            "hostname": result.hostname,
+            "task_id": result.task_id,
+            "verified": result.verified,
+            "diff": result.diff,
+            "error": result.error,
+        }
+    except ValueError as e:
+        raise HTTPException(status_code=422, detail=str(e))
+
+
+@router.post("/deploy/tasks/verify-batch")
+async def verify_deploy_batch(
+    data: VerifyBatchRequest,
+    db: AsyncSession = Depends(get_async_session),
+    current_user: dict = Depends(get_current_user),
+):
+    """批量验证下发任务"""
+    results = await ConfigVerifier.verify_batch(db, data.task_ids)
+    return [
+        {
+            "device_id": r.device_id,
+            "hostname": r.hostname,
+            "task_id": r.task_id,
+            "verified": r.verified,
+            "diff": r.diff,
+            "error": r.error,
+        }
+        for r in results
+    ]
+
+
+@router.post("/config-templates/render")
+async def render_template(
+    data: TemplateRenderRequest,
+    current_user: dict = Depends(get_current_user),
+):
+    """渲染配置模板"""
+    engine = ConfigTemplateEngine()
+    valid, errors = engine.validate_template(data.content)
+    if not valid:
+        raise HTTPException(status_code=422, detail=errors)
+
+    try:
+        rendered = engine.render(data.content, data.variables)
+        return {"rendered": rendered, "variables_used": engine.extract_variables(data.content)}
+    except TemplateRenderError as e:
+        raise HTTPException(status_code=422, detail=str(e))
+
+
+@router.post("/config-templates/validate")
+async def validate_template(
+    data: TemplateValidateRequest,
+    current_user: dict = Depends(get_current_user),
+):
+    """校验模板语法"""
+    engine = ConfigTemplateEngine()
+    valid, errors = engine.validate_template(data.content)
+    variables = engine.extract_variables(data.content) if valid else []
+    return {"valid": valid, "errors": errors, "variables": variables}
