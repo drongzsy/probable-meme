@@ -1,5 +1,5 @@
 """AI模块路由"""
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, UploadFile, File
 from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 from core.database import get_async_session
@@ -37,11 +37,11 @@ async def review_config(data: ReviewRequest, current_user: dict = Depends(get_cu
 async def ask_knowledge(data: AskRequest, current_user: dict = Depends(get_current_user)):
     """知识库问答"""
     try:
-        rag = RAGWebUIClient()
-        result = await rag.ask(data.question, data.kb_id, data.top_k)
-        return result
+        async with RAGWebUIClient() as rag:
+            result = await rag.ask(data.question, data.kb_id, data.top_k)
+            return result
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=500, detail="知识库问答失败，请稍后重试")
 
 
 @router.get("/stream/{request_id}")
@@ -53,3 +53,52 @@ async def stream_response(request_id: str, current_user: dict = Depends(get_curr
             yield f"data: {chunk}\n\n"
 
     return StreamingResponse(generate(), media_type="text/event-stream")
+
+
+@router.post("/knowledge/upload")
+async def upload_knowledge(file: UploadFile = File(...), current_user: dict = Depends(get_current_user)):
+    """上传知识库文档"""
+    try:
+        content = await file.read()
+        if len(content) > 10 * 1024 * 1024:  # 10MB限制
+            raise HTTPException(status_code=413, detail="文件大小超过限制(最大10MB)")
+        async with RAGWebUIClient() as rag:
+            result = await rag.upload_document(file.filename, content)
+            return result
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail="文档上传失败，请稍后重试")
+
+
+@router.get("/knowledge/documents")
+async def list_knowledge_documents(current_user: dict = Depends(get_current_user)):
+    """获取知识库文档列表"""
+    try:
+        async with RAGWebUIClient() as rag:
+            result = await rag.list_documents()
+            return result
+    except Exception as e:
+        raise HTTPException(status_code=500, detail="获取文档列表失败")
+
+
+@router.delete("/knowledge/documents/{doc_id}")
+async def delete_knowledge_document(doc_id: str, current_user: dict = Depends(get_current_user)):
+    """删除知识库文档"""
+    try:
+        async with RAGWebUIClient() as rag:
+            result = await rag.delete_document(doc_id)
+            return result
+    except Exception as e:
+        raise HTTPException(status_code=500, detail="删除文档失败")
+
+
+@router.post("/knowledge/search")
+async def search_knowledge(data: AskRequest, current_user: dict = Depends(get_current_user)):
+    """检索知识库"""
+    try:
+        async with RAGWebUIClient() as rag:
+            result = await rag.search(data.question, data.top_k)
+            return result
+    except Exception as e:
+        raise HTTPException(status_code=500, detail="检索失败，请稍后重试")
