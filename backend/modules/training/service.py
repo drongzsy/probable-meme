@@ -4,7 +4,8 @@
 独立Lab模式和JSON Lines操作日志。
 """
 import json
-from datetime import datetime
+import re
+from datetime import datetime, timezone
 from typing import Optional
 
 from sqlalchemy import select
@@ -172,6 +173,8 @@ class TrainingService:
             raise ValueError("Lab不存在")
         for key, value in fields.items():
             if value is not None and key in TrainingService._UPDATABLE_LAB_FIELDS:
+                if key == "status" and not isinstance(value, LabStatus):
+                    raise ValueError(f"无效的状态值: {value}")
                 setattr(lab, key, value)
         await db.commit()
         await db.refresh(lab)
@@ -221,7 +224,7 @@ class TrainingService:
         session = TrainingSession(
             lab_id=lab_id,
             trainee_id=trainee_id,
-            started_at=datetime.utcnow(),
+            started_at=datetime.now(timezone.utc),
             status="in_progress",
         )
         db.add(session)
@@ -237,7 +240,7 @@ class TrainingService:
         if session.status != "in_progress":
             raise ValueError("会话不在进行中")
 
-        now = datetime.utcnow()
+        now = datetime.now(timezone.utc)
         session.completed_at = now
         if session.started_at:
             session.time_spent_seconds = int((now - session.started_at).total_seconds())
@@ -250,6 +253,30 @@ class TrainingService:
         return await db.get(TrainingSession, session_id)
 
     # ── 故障注入 ──────────────────────────────────────────────────────
+    # 每种故障类型的必需配置参数
+    _FAULT_REQUIRED_KEYS: dict[FaultType, set[str]] = {
+        FaultType.INTERFACE_SHUTDOWN: {"interface"},
+        FaultType.OSPF_NEIGHBOR_DOWN: {"interface", "process_id", "area_id"},
+        FaultType.VLAN_MISMATCH: {"interface", "wrong_vlan", "correct_vlan"},
+        FaultType.ACL_BLOCK: {"acl_number"},
+        FaultType.ROUTE_BLACKHOLE: {"dest_network", "dest_mask", "blackhole_nexthop", "correct_nexthop"},
+        FaultType.MTU_MISMATCH: {"interface", "wrong_mtu", "correct_mtu"},
+        FaultType.DNS_FAULT: {"wrong_dns", "correct_dns"},
+    }
+
+    @staticmethod
+    def _validate_config_keys(fault_type: FaultType, config: dict) -> None:
+        """验证config包含模板所需的所有键,且无非法字符"""
+        required = TrainingService._FAULT_REQUIRED_KEYS.get(fault_type, set())
+        missing = required - set(config.keys())
+        if missing:
+            raise ValueError(f"故障类型 {fault_type.value} 缺少必需配置: {', '.join(sorted(missing))}")
+        for key, value in config.items():
+            if not isinstance(value, str):
+                raise ValueError(f"配置值必须是字符串: {key}")
+            if "{" in value or "}" in value:
+                raise ValueError(f"配置值不能包含花括号: {key}")
+
     @staticmethod
     async def inject_faults(db: AsyncSession, session_id: int, fault_scenario: list) -> list:
         """批量注入故障场景"""
@@ -258,6 +285,8 @@ class TrainingService:
             fault_type = FaultType(fault["fault_type"])
             config = fault.get("config", {})
             template = FAULT_TEMPLATES[fault_type]
+
+            TrainingService._validate_config_keys(fault_type, config)
 
             inject_cmds = [cmd.format(**config) if config else cmd for cmd in template["inject"]]
             rollback_cmds = [cmd.format(**config) if config else cmd for cmd in template["rollback"]]
@@ -285,7 +314,7 @@ class TrainingService:
         fault = await db.get(FaultInjection, fault_id)
         if not fault:
             raise ValueError("故障记录不存在")
-        fault.resolved_at = datetime.utcnow()
+        fault.resolved_at = datetime.now(timezone.utc)
         fault.resolved_correctly = resolved_correctly
         await db.commit()
         await db.refresh(fault)
@@ -339,7 +368,7 @@ class TrainingService:
         }
         session.passed = final_score >= scoring["pass_threshold"]
         session.status = "completed"
-        session.completed_at = datetime.utcnow()
+        session.completed_at = datetime.now(timezone.utc)
         await db.commit()
 
         return {
@@ -406,14 +435,14 @@ class TrainingService:
         session = TrainingSession(
             lab_id=lab_id,
             trainee_id=trainee_id,
-            started_at=datetime.utcnow(),
+            started_at=datetime.now(timezone.utc),
             status="in_progress",
         )
         db.add(session)
         await db.commit()
         await db.refresh(session)
 
-        # 自动注入指定故障类型
+        # 自动注入指定故障类型 (使用 topology_id 作为默认设备ID,实际应传入device_id)
         if fault_types:
             auto_faults = [
                 {"device_id": lab.topology_id, "fault_type": ft}
@@ -437,10 +466,13 @@ class TrainingService:
         meta: dict | None = None,
     ) -> OperationLog:
         """记录一条JSON Lines格式的操作日志"""
+        session = await db.get(TrainingSession, session_id)
+        if not session:
+            raise ValueError("会话不存在")
         log_entry = OperationLog(
             session_id=session_id,
-            lab_id=lab_id,
-            timestamp=datetime.utcnow(),
+            lab_id=session.lab_id,
+            timestamp=datetime.now(timezone.utc),
             action=action,
             target_device=target_device,
             command=command,

@@ -45,7 +45,6 @@ export function completeSession(sessionId: number) {
 // ── 故障注入 ──────────────────────────────────────────────────────────
 export function injectFaults(sessionId: number, faultScenario: unknown[]) {
   return request.post(`/training/sessions/${sessionId}/inject`, {
-    session_id: sessionId,
     fault_scenario: faultScenario,
   })
 }

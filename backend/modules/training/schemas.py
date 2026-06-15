@@ -1,12 +1,14 @@
 """实训模块Schema"""
 import re
-from pydantic import BaseModel, field_validator
+from pydantic import BaseModel, Field, field_validator
 from typing import Optional, List
+
+from modules.training.models import LabStatus
 
 
 class LabCreate(BaseModel):
-    title: str
-    description: Optional[str] = None
+    title: str = Field(max_length=256)
+    description: Optional[str] = Field(default=None, max_length=10000)
     topology_id: int
     objectives: Optional[list] = None
     scoring_rules: Optional[dict] = None
@@ -22,9 +24,9 @@ class LabCreate(BaseModel):
 
 
 class LabUpdate(BaseModel):
-    title: Optional[str] = None
-    description: Optional[str] = None
-    status: Optional[str] = None
+    title: Optional[str] = Field(default=None, max_length=256)
+    description: Optional[str] = Field(default=None, max_length=10000)
+    status: Optional[LabStatus] = None
     objectives: Optional[list] = None
     scoring_rules: Optional[dict] = None
     time_limit_minutes: Optional[int] = None
@@ -97,11 +99,11 @@ class ScoreRequest(BaseModel):
 
 class OperationLogCreate(BaseModel):
     session_id: int
-    lab_id: int
-    action: str
-    target_device: Optional[str] = None
-    command: Optional[str] = None
-    result: Optional[str] = None
+    lab_id: int = Field(default=0, description="从session派生,客户端可忽略")
+    action: str = Field(max_length=64)
+    target_device: Optional[str] = Field(default=None, max_length=128)
+    command: Optional[str] = Field(default=None, max_length=10000)
+    result: Optional[str] = Field(default=None, max_length=10000)
     success: Optional[bool] = True
     meta: Optional[dict] = None
 
@@ -109,6 +111,20 @@ class OperationLogCreate(BaseModel):
 class SandboxStartRequest(BaseModel):
     lab_id: int
     fault_types: Optional[List[str]] = None
+
+    @field_validator("fault_types")
+    @classmethod
+    def validate_fault_types(cls, v: list[str] | None) -> list[str] | None:
+        if v is None:
+            return v
+        if len(v) > 10:
+            raise ValueError("一次最多注入10种故障类型")
+        from modules.training.models import FaultType
+        valid = {ft.value for ft in FaultType}
+        for ft in v:
+            if ft not in valid:
+                raise ValueError(f"无效的故障类型: {ft}，可选: {', '.join(sorted(valid))}")
+        return v
 
 
 class LabResponse(BaseModel):

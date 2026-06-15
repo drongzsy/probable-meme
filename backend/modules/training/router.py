@@ -52,7 +52,10 @@ async def list_labs(
     db: AsyncSession = Depends(get_async_session),
     current_user: dict = Depends(get_current_user),
 ):
-    return await TrainingService.list_labs(db)
+    labs = await TrainingService.list_labs(db)
+    if current_user["role"] != "admin":
+        labs = [l for l in labs if l["status"] != "draft"]
+    return labs
 
 
 @router.get("/labs/{lab_id}")
@@ -157,6 +160,11 @@ async def inject_faults(
 ):
     if current_user["role"] not in ["admin"]:
         raise HTTPException(status_code=403, detail="需要管理员权限")
+    session = await TrainingService.get_session(db, session_id)
+    if not session:
+        raise HTTPException(status_code=404, detail="会话不存在")
+    if session.status != "in_progress":
+        raise HTTPException(status_code=400, detail="只能对进行中的会话注入故障")
     fault_dicts = [item.model_dump() for item in data.fault_scenario]
     injections = await TrainingService.inject_faults(db, session_id, fault_dicts)
     return {"injected": len(injections)}
@@ -169,6 +177,13 @@ async def resolve_fault(
     db: AsyncSession = Depends(get_async_session),
     current_user: dict = Depends(get_current_user),
 ):
+    from modules.training.models import FaultInjection
+    fault = await db.get(FaultInjection, fault_id)
+    if not fault:
+        raise HTTPException(status_code=404, detail="故障记录不存在")
+    is_admin = current_user["role"] == "admin"
+    if not is_admin:
+        await _require_session_owner(fault.session_id, db, current_user)
     try:
         fault = await TrainingService.resolve_fault(db, fault_id, resolved_correctly)
         return {"id": fault.id, "resolved_correctly": fault.resolved_correctly}
