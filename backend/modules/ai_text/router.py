@@ -11,35 +11,57 @@ from modules.ai_text.rag_client import RAGWebUIClient
 router = APIRouter(prefix="/ai", tags=["AI服务"])
 
 
+def _get_service(db: AsyncSession, current_user: dict) -> LLMService:
+    """创建带日志的LLMService"""
+    return LLMService(db=db, user_id=current_user.get("id"))
+
+
 @router.post("/generate-cli", response_model=CLIResponse)
-async def generate_cli(data: CLIRequest, current_user: dict = Depends(get_current_user)):
+async def generate_cli(
+    data: CLIRequest,
+    db: AsyncSession = Depends(get_async_session),
+    current_user: dict = Depends(get_current_user),
+):
     """自然语言转CLI命令"""
     try:
-        service = LLMService()
-        result = await service.generate_cli_commands(data.natural_language, data.device_model)
-        return result
+        service = _get_service(db, current_user)
+        return await service.generate_cli_commands(data.natural_language, data.device_model)
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
 
 @router.post("/review-config", response_model=ReviewResponse)
-async def review_config(data: ReviewRequest, current_user: dict = Depends(get_current_user)):
+async def review_config(
+    data: ReviewRequest,
+    db: AsyncSession = Depends(get_async_session),
+    current_user: dict = Depends(get_current_user),
+):
     """配置智能审查"""
     try:
-        service = LLMService()
-        result = await service.review_config(data.config_text, data.device_model)
-        return result
+        service = _get_service(db, current_user)
+        return await service.review_config(data.config_text, data.device_model)
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
 
 @router.post("/ask")
-async def ask_knowledge(data: AskRequest, current_user: dict = Depends(get_current_user)):
-    """知识库问答"""
+async def ask_knowledge(
+    data: AskRequest,
+    db: AsyncSession = Depends(get_async_session),
+    current_user: dict = Depends(get_current_user),
+):
+    """知识库问答（RAG检索 + LLM生成）"""
     try:
         async with RAGWebUIClient() as rag:
-            result = await rag.ask(data.question, data.kb_id, data.top_k)
-            return result
+            rag_result = await rag.ask(data.question, data.kb_id, data.top_k)
+        context_docs = [s.get("content", "") for s in rag_result.get("sources", [])]
+        service = _get_service(db, current_user)
+        answer = await service.ask_knowledge(data.question, context_docs)
+        return {
+            "question": data.question,
+            "answer": answer,
+            "sources": rag_result.get("sources", []),
+        }
     except Exception as e:
         raise HTTPException(status_code=500, detail="知识库问答失败，请稍后重试")
 
@@ -47,6 +69,7 @@ async def ask_knowledge(data: AskRequest, current_user: dict = Depends(get_curre
 @router.get("/stream/{request_id}")
 async def stream_response(request_id: str, current_user: dict = Depends(get_current_user)):
     """流式响应"""
+
     async def generate():
         service = LLMService()
         async for chunk in service.stream_response(f"请求ID: {request_id}"):
@@ -56,15 +79,18 @@ async def stream_response(request_id: str, current_user: dict = Depends(get_curr
 
 
 @router.post("/knowledge/upload")
-async def upload_knowledge(file: UploadFile = File(...), current_user: dict = Depends(get_current_user)):
+async def upload_knowledge(
+    kb_id: str = None,
+    file: UploadFile = File(...),
+    current_user: dict = Depends(get_current_user),
+):
     """上传知识库文档"""
     try:
         content = await file.read()
-        if len(content) > 10 * 1024 * 1024:  # 10MB限制
+        if len(content) > 10 * 1024 * 1024:
             raise HTTPException(status_code=413, detail="文件大小超过限制(最大10MB)")
         async with RAGWebUIClient() as rag:
-            result = await rag.upload_document(file.filename, content)
-            return result
+            return await rag.upload_document(kb_id, file.filename, content)
     except HTTPException:
         raise
     except Exception as e:
@@ -72,33 +98,40 @@ async def upload_knowledge(file: UploadFile = File(...), current_user: dict = De
 
 
 @router.get("/knowledge/documents")
-async def list_knowledge_documents(current_user: dict = Depends(get_current_user)):
+async def list_knowledge_documents(
+    kb_id: str = None,
+    current_user: dict = Depends(get_current_user),
+):
     """获取知识库文档列表"""
     try:
         async with RAGWebUIClient() as rag:
-            result = await rag.list_documents()
-            return result
+            return await rag.list_documents(kb_id)
     except Exception as e:
         raise HTTPException(status_code=500, detail="获取文档列表失败")
 
 
 @router.delete("/knowledge/documents/{doc_id}")
-async def delete_knowledge_document(doc_id: str, current_user: dict = Depends(get_current_user)):
+async def delete_knowledge_document(
+    doc_id: str,
+    kb_id: str = None,
+    current_user: dict = Depends(get_current_user),
+):
     """删除知识库文档"""
     try:
         async with RAGWebUIClient() as rag:
-            result = await rag.delete_document(doc_id)
-            return result
+            return await rag.delete_document(kb_id, doc_id)
     except Exception as e:
         raise HTTPException(status_code=500, detail="删除文档失败")
 
 
 @router.post("/knowledge/search")
-async def search_knowledge(data: AskRequest, current_user: dict = Depends(get_current_user)):
+async def search_knowledge(
+    data: AskRequest,
+    current_user: dict = Depends(get_current_user),
+):
     """检索知识库"""
     try:
         async with RAGWebUIClient() as rag:
-            result = await rag.search(data.question, data.top_k)
-            return result
+            return await rag.search(data.question, data.kb_id, data.top_k)
     except Exception as e:
         raise HTTPException(status_code=500, detail="检索失败，请稍后重试")

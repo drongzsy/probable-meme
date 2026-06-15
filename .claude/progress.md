@@ -1,8 +1,8 @@
 # 开发进度追踪
 
-## 当前阶段：准备阶段完成，即将开始阶段1开发
+## 当前阶段：阶段2-3前端完成，准备联调测试
 ## 项目路径：D:\IP仿真工作台项目
-## 最后更新：2026-06-14
+## 最后更新：2026-06-15
 
 ### 已完成
 - [x] 项目迁移到D盘
@@ -13,6 +13,9 @@
 - [x] 所有项目文档就绪
 - [x] Git仓库初始化+3次提交
 - [x] Docker服务运行中（MySQL:3307, MinIO:9000/9001）
+- [x] 阶段1：基础骨架（认证+设备+拓扑+WebSSH）
+- [x] 阶段2：AI能力前端（AI助手+知识库管理）
+- [x] 阶段3：核心运维前端（配置下发+配置版本+监控大盘+告警管理）
 
 ### 联调验证结果
 - [x] 登录API：成功
@@ -23,10 +26,42 @@
 - [x] SSH监控采集：成功（CPU/内存/接口/OSPF）
 - [x] 告警引擎：成功（阈值告警）
 
+### 2026-06-15 新增内容
+**阶段2 - AI能力前端：**
+- [x] KnowledgeView.vue（知识库问答+文档管理+检索测试）
+- [x] AI API扩展（知识库上传/列表/删除/检索）
+
+**阶段3 - 核心运维前端：**
+- [x] DeployCenterView.vue（配置下发+任务列表+配置模板）
+- [x] ConfigVersionView.vue（配置版本管理+对比+回滚）
+- [x] MonitorDashboardView.vue（监控大盘+图表+SSE实时推送）
+- [x] AlarmView.vue（告警管理+确认/关闭操作）
+- [x] Deploy API（下发/校验/模板/版本对比/回滚）
+- [x] Monitor API（指标/采集/统计/SSE流）
+
+**后端扩展：**
+- [x] 监控统计接口（/monitor/stats）
+- [x] SSE实时监控流（/monitor/stream）
+- [x] 知识库管理接口（上传/列表/删除/检索）
+- [x] 配置校验接口（/deploy/validate）
+- [x] 配置版本对比接口（/config-versions/compare）
+- [x] 配置回滚接口（/config-versions/{id}/rollback）
+
+### P2-D1 AI核心功能（2026-06-15）
+- [x] .env RAG配置读取验证（RAG_BASE_URL/RAG_USERNAME/RAG_PASSWORD/RAG_JWT_TOKEN/RAG_DEFAULT_KB_ID）
+- [x] backend/core/llm_provider.py（LLMProvider+OllamaProvider+OpenAICompatibleProvider+FallbackProvider）
+- [x] backend/modules/ai_text/llm_service.py（generate_cli_commands+review_config+ask_knowledge+stream_response）
+- [x] backend/modules/ai_text/models.py（AILog表：user_id/request_type/prompt/response/model_used/tokens/latency/feedback）
+- [x] backend/modules/ai_text/schemas.py（CLIRequest/CLIResponse/ReviewRequest/ReviewResponse/AskRequest）
+- [x] backend/modules/ai_text/rag_client.py（RAGWebUIClient：login/search/ask/upload/list/delete）
+- [x] backend/modules/ai_text/router.py（8个端点：generate-cli/review-config/ask/stream/knowledge CRUD）
+- [x] 所有模块import验证通过
+
 ### 待完成
 - [ ] Ollama安装+模型下载（需要网络稳定）
 - [ ] AI功能联调测试
-- [ ] 阶段1-5正式开发
+- [ ] 阶段4：实训训练模块
+- [ ] 阶段5：验收测试
 
 ### 待解决问题
 1. Ollama Docker镜像下载卡住（需要离线下载或用云端API）
