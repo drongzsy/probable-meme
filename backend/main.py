@@ -12,6 +12,12 @@ from core.logger import setup_logging
 async def lifespan(app: FastAPI):
     if not settings.jwt_secret_key:
         raise RuntimeError("jwt_secret_key 环境变量必须设置，不能使用空值")
+    if len(settings.jwt_secret_key) < 32:
+        import logging
+        logging.getLogger("security").warning("JWT密钥长度不足32字符，建议使用更强的密钥")
+    if not settings.fernet_key:
+        import logging
+        logging.getLogger("security").warning("fernet_key未配置，设备密码将以明文存储")
     setup_logging()
     engine, session_factory = await init_db()
     yield
@@ -58,6 +64,7 @@ from modules.ai_text.router import router as ai_router
 from modules.deploy.router import router as deploy_router
 from modules.monitor.router import router as monitor_router
 from modules.training.router import router as training_router
+from modules.system.router import router as system_router
 
 app.include_router(auth_router, prefix="/api/v1")
 app.include_router(device_router, prefix="/api/v1")
@@ -66,3 +73,4 @@ app.include_router(ai_router, prefix="/api/v1")
 app.include_router(deploy_router, prefix="/api/v1")
 app.include_router(monitor_router, prefix="/api/v1")
 app.include_router(training_router, prefix="/api/v1")
+app.include_router(system_router, prefix="/api/v1")

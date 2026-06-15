@@ -5,7 +5,7 @@ from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 from core.database import get_async_session
-from core.dependencies import get_current_user
+from core.dependencies import get_current_user, require_role
 from core.logger import get_logger
 from modules.deploy.service import DeployService
 from modules.deploy.deploy_transaction import DeployTransactionManager
@@ -26,7 +26,7 @@ router = APIRouter(tags=["配置下发"])
 
 
 @router.post("/deploy", response_model=DeployResponse)
-async def create_deploy(data: DeployRequest, db: AsyncSession = Depends(get_async_session), current_user: dict = Depends(get_current_user)):
+async def create_deploy(data: DeployRequest, db: AsyncSession = Depends(get_async_session), current_user: dict = Depends(require_role("admin", "user"))):
     """创建配置下发任务"""
     try:
         change_level = ChangeLevel(data.change_level)
@@ -179,7 +179,7 @@ async def rollback_version(version_id: int, db: AsyncSession = Depends(get_async
 async def create_transaction_deploy(
     data: DeployRequest,
     db: AsyncSession = Depends(get_async_session),
-    current_user: dict = Depends(get_current_user),
+    current_user: dict = Depends(require_role("admin", "user")),
 ):
     """事务性配置下发（SELECT FOR UPDATE行锁 + 分批 + 自动回滚）"""
     try:
@@ -200,7 +200,7 @@ async def create_transaction_deploy(
 async def stream_deploy_progress(
     data: DeployRequest,
     db: AsyncSession = Depends(get_async_session),
-    current_user: dict = Depends(get_current_user),
+    current_user: dict = Depends(require_role("admin", "user")),
 ):
     """SSE推送配置下发进度（POST接收配置内容，避免查询字符串泄露）"""
     change_lvl = ChangeLevel(data.change_level)

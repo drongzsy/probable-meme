@@ -17,6 +17,11 @@ const routes = [
       { path: 'monitor', name: '监控大盘', component: () => import('../views/monitor/MonitorDashboardView.vue') },
       { path: 'alarms', name: '告警管理', component: () => import('../views/monitor/AlarmView.vue') },
       { path: 'training', name: '实训考核', component: () => import('../views/training/TrainingLabView.vue') },
+      { path: 'system/info', name: '系统信息', component: () => import('../views/system/SystemInfoView.vue') },
+      { path: 'system/config', name: '系统配置', component: () => import('../views/system/SystemConfigView.vue') },
+      { path: 'system/audit', name: '审计日志', component: () => import('../views/system/AuditLogView.vue') },
+      { path: 'system/tasks', name: '后台任务', component: () => import('../views/system/BackgroundTaskView.vue') },
+      { path: 'system/logs', name: '日志文件', component: () => import('../views/system/LogFileView.vue') },
     ]
   }
 ]

@@ -5,12 +5,13 @@ from core.database import get_async_session
 from core.dependencies import get_current_user
 from modules.auth.service import AuthService
 from modules.auth.schemas import UserLogin, UserCreate, TokenResponse, UserResponse, PasswordChange
+from core.rate_limiter import rate_limit
 
 router = APIRouter(prefix="/auth", tags=["认证"])
 
 
 @router.post("/login", response_model=TokenResponse)
-async def login(data: UserLogin, db: AsyncSession = Depends(get_async_session)):
+async def login(data: UserLogin, db: AsyncSession = Depends(get_async_session), _rate_limit=Depends(rate_limit(max_requests=5, window_seconds=60))):
     try:
         result = await AuthService.login(db, data.username, data.password)
         return result

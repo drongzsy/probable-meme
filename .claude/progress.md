@@ -1,6 +1,6 @@
 # 开发进度追踪
 
-## 当前阶段：P3-M 里程碑验收通过（M3）
+## 当前阶段：P4-M 里程碑验收通过（M4）
 ## 项目路径：D:\IP仿真工作台项目
 ## 最后更新：2026-06-15
 
@@ -100,6 +100,44 @@
 - H2: Deploy端点缺少RBAC → 需添加role检查
 - H3: 登录端点无限速 → 需添加rate limiting
 
+### P4-D1 实训训练模块+故障注入+评分引擎（2026-06-15）
+- [x] backend/modules/training/models.py（4个模型：TrainingLab/TrainingSession/FaultInjection/OperationLog，7种故障类型枚举）
+- [x] backend/modules/training/schemas.py（LabCreate/LabUpdate/FaultItem/FaultInjectRequest/OperationLogCreate/SandboxStartRequest）
+- [x] backend/modules/training/service.py（TrainingService：Lab管理+会话管理+7种故障注入模板+评分引擎(操作60%+故障30%+用时10%)+独立Lab模式+JSONL日志）
+- [x] backend/modules/training/router.py（14个端点：Lab CRUD+会话管理+故障注入/解决+评分+沙箱模式+操作日志）
+- [x] sim-frontend/src/api/training.ts（训练API客户端）
+- [x] sim-frontend/src/views/training/TrainingLabView.vue（训练Lab前端页面）
+- [x] 测试：test_models.py(13) + test_service.py(33) + test_router.py(1) = 47个测试全部通过
+
+### P4-M 里程碑验收（2026-06-15）
+**验收结果：通过**
+
+**测试结果：224 passed, 0 failed, 8 warnings**
+- deploy模块：99 tests
+- monitor模块：31 tests
+- AI模块：45 tests
+- training模块：47 tests
+- 其他：2 tests
+
+**ECC+superpowers代码审查+安全审计修复：**
+- [x] CRITICAL(C1)：故障模板命令注入 → 添加必需参数白名单验证+禁止花括号注入
+- [x] CRITICAL(C2)：LabUpdate.status枚举验证 → 改用LabStatus枚举替代原始字符串
+- [x] HIGH(H1)：故障注入session状态校验 → 仅允许对in_progress会话注入
+- [x] HIGH(H2)：resolve_fault权限检查 → 验证会话所有权或管理员角色
+- [x] HIGH(H3)：log_operation lab_id派生 → 从session对象获取而非客户端输入
+- [x] HIGH(H4)：list_labs非管理员过滤 → 隐藏draft状态实验室
+- [x] MEDIUM：datetime.utcnow() → datetime.now(timezone.utc)
+- [x] MEDIUM：OperationLogCreate字段长度约束（max_length）
+- [x] MEDIUM：SandboxStartRequest故障类型白名单+数量上限(10)
+- [x] LOW：前端injectFaults移除冗余session_id
+
+**验收清单：**
+- [x] 实训预定义故障场景可用（7种：interface_shutdown/ospf_neighbor_down/vlan_mismatch/acl_block/route_blackhole/mtu_mismatch/dns_fault）
+- [x] 评分正常（操作规范60%+故障排除30%+用时10%）
+- [x] 独立Lab模式可用（沙箱+自动故障注入）
+- [x] 单元测试全部通过（224/224）
+- [x] 安全审计通过（2 CRITICAL + 4 HIGH已修复）
+
 **验收清单：**
 - [x] 配置下发全流程可用（VRP校验+事务+双写）
 - [x] 事务回滚正常
@@ -111,7 +149,6 @@
 ### 待完成
 - [ ] Ollama安装+模型下载（需要网络稳定）
 - [ ] AI功能联调测试
-- [ ] 阶段4：实训训练模块
 - [ ] 阶段5：验收测试
 
 ### 待解决问题

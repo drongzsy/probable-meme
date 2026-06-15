@@ -12,6 +12,14 @@
         <el-menu-item index="/config-versions"><span>配置版本</span></el-menu-item>
         <el-menu-item index="/monitor"><span>监控大盘</span></el-menu-item>
         <el-menu-item index="/alarms"><span>告警管理</span></el-menu-item>
+        <el-sub-menu index="system">
+          <template #title><span>系统管理</span></template>
+          <el-menu-item index="/system/info">系统信息</el-menu-item>
+          <el-menu-item index="/system/config">系统配置</el-menu-item>
+          <el-menu-item index="/system/audit">审计日志</el-menu-item>
+          <el-menu-item index="/system/tasks">后台任务</el-menu-item>
+          <el-menu-item index="/system/logs">日志文件</el-menu-item>
+        </el-sub-menu>
       </el-menu>
     </el-aside>
     <el-container>
