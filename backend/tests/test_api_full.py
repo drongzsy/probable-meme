@@ -1,7 +1,10 @@
 """全量API集成测试 - 覆盖所有模块的路由端点"""
 import pytest
 import pytest_asyncio
+import json
+from unittest.mock import AsyncMock, MagicMock, patch
 from httpx import AsyncClient
+from starlette.testclient import TestClient
 from core.security import hash_password, create_access_token
 
 
@@ -973,3 +976,177 @@ class TestEdgeCases:
             "variables": {},
         }, headers=auth_header(token))
         assert resp.status_code == 422
+
+
+class TestWebSSH:
+    """WebSSH终端WebSocket测试"""
+
+    def test_websocket_auth_failure_invalid_token(self, client, test_session_factory):
+        """WebSocket连接 - 无效token认证失败"""
+        from main import app
+        with TestClient(app) as ws_client:
+            with ws_client.websocket_connect("/api/v1/ws/ssh/1?token=invalid_token") as ws:
+                data = ws.receive_text()
+                msg = json.loads(data)
+                assert msg["type"] == "error"
+                assert "认证失败" in msg["message"]
+
+    def test_websocket_auth_failure_no_token(self, client, test_session_factory):
+        """WebSocket连接 - 无token认证失败"""
+        from main import app
+        with TestClient(app) as ws_client:
+            with ws_client.websocket_connect("/api/v1/ws/ssh/1") as ws:
+                data = ws.receive_text()
+                msg = json.loads(data)
+                assert msg["type"] == "error"
+                assert "认证失败" in msg["message"]
+
+    def test_websocket_device_not_found(self, client, test_session_factory):
+        """WebSocket连接 - 设备不存在"""
+        token = create_access_token(1, "admin", "admin")
+        from main import app
+        with TestClient(app) as ws_client:
+            with patch("modules.webssh.router.get_session_factory", return_value=test_session_factory):
+                with ws_client.websocket_connect(f"/api/v1/ws/ssh/99999?token={token}") as ws:
+                    data = ws.receive_text()
+                    msg = json.loads(data)
+                    assert msg["type"] == "error"
+                    assert "设备不存在" in msg["message"]
+
+    def test_websocket_connected_success(self, client, test_session_factory):
+        """WebSocket连接 - 成功连接设备（mock SSH）"""
+        token = create_access_token(1, "admin", "admin")
+
+        import asyncio
+        loop = asyncio.get_event_loop()
+
+        async def setup_device():
+            from modules.device.models import Device, DeviceStatus, DeviceType, Topology, TopologyType
+            async with test_session_factory() as db:
+                topo = Topology(name="webssh_test_topo", topology_type=TopologyType.LAB)
+                db.add(topo)
+                await db.commit()
+                await db.refresh(topo)
+                device = Device(
+                    hostname="test-router",
+                    mgmt_ip="192.168.100.1",
+                    ssh_port=22,
+                    device_type=DeviceType.ROUTER,
+                    topology_id=topo.id,
+                    status=DeviceStatus.ONLINE,
+                )
+                db.add(device)
+                await db.commit()
+                await db.refresh(device)
+                return device.id
+
+        device_id = loop.run_until_complete(setup_device())
+
+        mock_ssh_client = MagicMock()
+        mock_channel = MagicMock()
+        mock_channel.recv_ready.return_value = False
+        mock_ssh_client.invoke_shell.return_value = mock_channel
+
+        from main import app
+        with TestClient(app) as ws_client:
+            with patch("modules.webssh.router.get_session_factory", return_value=test_session_factory):
+                with patch("modules.webssh.proxy.paramiko.SSHClient", return_value=mock_ssh_client):
+                    with ws_client.websocket_connect(f"/api/v1/ws/ssh/{device_id}?token={token}") as ws:
+                        data = ws.receive_text()
+                        msg = json.loads(data)
+                        assert msg["type"] == "connected"
+                        assert "已连接到" in msg["message"]
+
+    def test_websocket_input_message(self, client, test_session_factory):
+        """WebSocket输入消息处理"""
+        import time
+        import uuid
+        token = create_access_token(1, "admin", "admin")
+
+        import asyncio
+        loop = asyncio.get_event_loop()
+
+        async def setup_device():
+            from modules.device.models import Device, DeviceStatus, DeviceType, Topology, TopologyType
+            async with test_session_factory() as db:
+                topo = Topology(name=f"webssh_input_topo_{uuid.uuid4().hex[:8]}", topology_type=TopologyType.LAB)
+                db.add(topo)
+                await db.commit()
+                await db.refresh(topo)
+                device = Device(
+                    hostname="test-input-router",
+                    mgmt_ip=f"192.168.100.{hash(uuid.uuid4()) % 200 + 10}",
+                    ssh_port=22,
+                    device_type=DeviceType.ROUTER,
+                    topology_id=topo.id,
+                    status=DeviceStatus.ONLINE,
+                )
+                db.add(device)
+                await db.commit()
+                await db.refresh(device)
+                return device.id
+
+        device_id = loop.run_until_complete(setup_device())
+
+        mock_ssh_client = MagicMock()
+        mock_channel = MagicMock()
+        mock_channel.recv_ready.return_value = False
+        mock_ssh_client.invoke_shell.return_value = mock_channel
+
+        from main import app
+        with TestClient(app) as ws_client:
+            with patch("modules.webssh.router.get_session_factory", return_value=test_session_factory):
+                with patch("modules.webssh.proxy.paramiko.SSHClient", return_value=mock_ssh_client):
+                    with ws_client.websocket_connect(f"/api/v1/ws/ssh/{device_id}?token={token}") as ws:
+                        ws.receive_text()  # connected message
+
+                        ws.send_text(json.dumps({"type": "input", "data": "ls\n"}))
+                        time.sleep(0.2)  # 等待异步处理
+                        mock_channel.send.assert_called()
+
+    def test_websocket_resize_message(self, client, test_session_factory):
+        """WebSocket窗口大小调整消息"""
+        import time
+        import uuid
+        token = create_access_token(1, "admin", "admin")
+
+        import asyncio
+        loop = asyncio.get_event_loop()
+
+        async def setup_device():
+            from modules.device.models import Device, DeviceStatus, DeviceType, Topology, TopologyType
+            async with test_session_factory() as db:
+                topo = Topology(name=f"webssh_resize_topo_{uuid.uuid4().hex[:8]}", topology_type=TopologyType.LAB)
+                db.add(topo)
+                await db.commit()
+                await db.refresh(topo)
+                device = Device(
+                    hostname="test-resize-router",
+                    mgmt_ip=f"192.168.100.{hash(uuid.uuid4()) % 200 + 10}",
+                    ssh_port=22,
+                    device_type=DeviceType.ROUTER,
+                    topology_id=topo.id,
+                    status=DeviceStatus.ONLINE,
+                )
+                db.add(device)
+                await db.commit()
+                await db.refresh(device)
+                return device.id
+
+        device_id = loop.run_until_complete(setup_device())
+
+        mock_ssh_client = MagicMock()
+        mock_channel = MagicMock()
+        mock_channel.recv_ready.return_value = False
+        mock_ssh_client.invoke_shell.return_value = mock_channel
+
+        from main import app
+        with TestClient(app) as ws_client:
+            with patch("modules.webssh.router.get_session_factory", return_value=test_session_factory):
+                with patch("modules.webssh.proxy.paramiko.SSHClient", return_value=mock_ssh_client):
+                    with ws_client.websocket_connect(f"/api/v1/ws/ssh/{device_id}?token={token}") as ws:
+                        ws.receive_text()  # connected message
+
+                        ws.send_text(json.dumps({"type": "resize", "cols": 120, "rows": 40}))
+                        time.sleep(0.2)  # 等待异步处理
+                        mock_channel.resize_pty.assert_called_once_with(width=120, height=40)
