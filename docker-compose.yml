@@ -14,7 +14,7 @@ services:
       - MYSQL_USER=sim_admin
       - MYSQL_PASSWORD=${MYSQL_PASSWORD}
       - MYSQL_DB=sim_workspace
-      - MINIO_ENDPOINT=127.0.0.1:9000
+      - MINIO_ENDPOINT=127.0.0.1:9002
       - MINIO_ACCESS_KEY=${MINIO_ACCESS_KEY}
       - MINIO_SECRET_KEY=${MINIO_SECRET_KEY}
       - JWT_SECRET=${JWT_SECRET}
@@ -45,13 +45,14 @@ services:
       - MYSQL_USER=sim_admin
       - MYSQL_PASSWORD=${MYSQL_PASSWORD}
     volumes:
-      - mysql_data:/var/lib/mysql
+      - /home/cmcc/docker-volumes/sim-mysql:/var/lib/mysql
       - ./init-sql:/docker-entrypoint-initdb.d
     command: >
       --default-authentication-plugin=mysql_native_password
       --character-set-server=utf8mb4
       --collation-server=utf8mb4_unicode_ci
       --max-connections=200
+      --skip-ssl
     healthcheck:
       test: ["CMD", "mysqladmin", "ping", "-h", "localhost"]
       interval: 10s
@@ -69,7 +70,7 @@ services:
       - MINIO_ROOT_PASSWORD=${MINIO_SECRET_KEY}
     volumes:
       - minio_data:/data
-    command: server /data --console-address ":9001"
+    command: server /data --address ":9002" --console-address ":9003"
     healthcheck:
       test: ["CMD", "mc", "ready", "local"]
       interval: 15s
@@ -96,17 +97,6 @@ services:
       retries: 3
     restart: unless-stopped
 
-  rag-web-ui:
-    image: rag-web-ui:latest
-    container_name: sim-rag
-    network_mode: host
-    environment:
-      - LLM_PROVIDER=ollama
-      - LLM_BASE_URL=http://127.0.0.1:11434
-    volumes:
-      - rag_data:/app/data
-    restart: unless-stopped
-
   ollama:
     image: ollama/ollama:latest
     container_name: sim-ollama
@@ -119,5 +109,4 @@ services:
 volumes:
   mysql_data:
   minio_data:
-  rag_data:
   ollama_data:

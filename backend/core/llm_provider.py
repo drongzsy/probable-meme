@@ -134,6 +134,17 @@ class OpenAICompatibleProvider(LLMProvider):
     async def close(self):
         await self._client.aclose()
 
+    async def health_check(self) -> bool:
+        try:
+            resp = await self._client.get(
+                f"{self.base_url}/models",
+                headers=self._build_headers(),
+                timeout=10
+            )
+            return resp.status_code == 200
+        except Exception:
+            return False
+
     def _build_headers(self) -> dict:
         return {"Authorization": f"Bearer {self.api_key}"} if self.api_key else {}
 
