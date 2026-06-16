@@ -119,5 +119,5 @@ CREATE TABLE IF NOT EXISTS device_group (
 
 -- 插入默认管理员
 INSERT INTO user (username, hashed_password, display_name, role) VALUES
-('admin', '$2b$12$LJ3m4ys3Lz0YBGQxKvGqeOBUOzHMdMZqpC7yqX2kVJpJ7rS8yqX2k', '系统管理员', 'admin')
+('admin', '$2b$12$iC6fwON7YZ3XZkKDi7.cKOoQLbBjZ12HR5g4k/tCykv2rjLT3Widi', '系统管理员', 'admin')
 ON DUPLICATE KEY UPDATE username=username;
