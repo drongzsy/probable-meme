@@ -68,7 +68,10 @@ const loadTopology = async () => {
 }
 
 const renderGraph = () => {
-  if (!graphContainer.value || !nodes.value.length) return
+  if (!graphContainer.value || !nodes.value.length) {
+    console.log('拓扑渲染跳过:', { container: !!graphContainer.value, nodeCount: nodes.value.length })
+    return
+  }
 
   const container = graphContainer.value
   container.innerHTML = ''
@@ -76,6 +79,7 @@ const renderGraph = () => {
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
   svg.setAttribute('width', '100%')
   svg.setAttribute('height', '100%')
+  svg.setAttribute('viewBox', '0 0 1200 600')  // 固定viewBox确保可见
   svg.style.background = '#fafafa'
 
   const colors: Record<string, string> = {

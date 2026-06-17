@@ -84,7 +84,20 @@ const disconnect = () => {
 const handleKeyDown = (e: KeyboardEvent) => {
   if (!ws || !connected.value) return
 
-  // Ctrl+V: 粘贴（从剪贴板读取文本发送到终端）
+  // Ctrl+C: 选中文本时复制，未选中时发送中断信号
+  if (e.ctrlKey && e.key.toLowerCase() === 'c') {
+    const selection = window.getSelection()
+    if (selection && selection.toString().length > 0) {
+      // 有选中文本，让浏览器处理复制
+      return
+    }
+    // 无选中文本，发送终端中断信号
+    e.preventDefault()
+    ws.send(JSON.stringify({ type: 'input', data: '\x03' }))
+    return
+  }
+
+  // Ctrl+V: 从剪贴板粘贴
   if (e.ctrlKey && e.key.toLowerCase() === 'v') {
     e.preventDefault()
     navigator.clipboard.readText().then(text => {
@@ -95,10 +108,10 @@ const handleKeyDown = (e: KeyboardEvent) => {
     return
   }
 
-  // Ctrl组合键：发送终端控制字符（排除Ctrl+V，上面已处理）
+  // 其他Ctrl组合键：发送终端控制字符
   if (e.ctrlKey && !e.altKey && !e.metaKey) {
     const ctrlMap: Record<string, string> = {
-      c: '\x03', d: '\x04', z: '\x1a', l: '\x0c',
+      d: '\x04', z: '\x1a', l: '\x0c',
       a: '\x01', e: '\x05', k: '\x0b', u: '\x15',
       w: '\x17', r: '\x12', t: '\x14', s: '\x13',
       o: '\x0f', p: '\x10', n: '\x0e', b: '\x02',
