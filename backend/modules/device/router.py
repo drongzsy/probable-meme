@@ -95,6 +95,19 @@ async def get_topology(topology_id: int, db: AsyncSession = Depends(get_async_se
         raise HTTPException(status_code=404, detail=str(e))
 
 
+@router.post("/devices/health-check")
+async def check_all_devices_health(
+    topology_id: Optional[int] = Query(None),
+    username: Optional[str] = Query(None),
+    password: Optional[str] = Query(None),
+    db: AsyncSession = Depends(get_async_session),
+    current_user: dict = Depends(get_current_user)
+):
+    """批量检查所有设备SSH健康状态并更新"""
+    results = await DeviceService.check_all_devices_health(db, topology_id, username, password)
+    return {"total": len(results), "results": results}
+
+
 @router.get("/topologies/{topology_id}/links", response_model=list[TopologyLinkResponse])
 async def get_topology_links(topology_id: int, db: AsyncSession = Depends(get_async_session), current_user: dict = Depends(get_current_user)):
     return await TopologyService.get_links(db, topology_id)
@@ -121,3 +134,69 @@ async def create_topology_link(topology_id: int, data: dict, db: AsyncSession = 
         }
     except Exception as e:
         raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.post("/topologies/{topology_id}/links/bulk-import")
+async def bulk_import_topology_links(topology_id: int, db: AsyncSession = Depends(get_async_session), current_user: dict = Depends(get_current_user)):
+    """批量导入拓扑链路 - 从预定义的互联关系数据导入"""
+    if current_user["role"] not in ["admin"]:
+        raise HTTPException(status_code=403, detail="需要管理员权限")
+
+    # 检查是否已有链路
+    existing = await TopologyService.get_links(db, topology_id)
+    if existing:
+        return {"message": f"拓扑已有{len(existing)}条链路，跳过导入", "imported": 0}
+
+    # 获取所有设备，建立 hostname -> id 映射
+    from sqlalchemy import select
+    from modules.device.models import Device
+    result = await db.execute(select(Device).where(Device.topology_id == topology_id))
+    devices = {d.hostname: d.id for d in result.scalars().all()}
+
+    # 预定义的互联关系
+    links_data = [
+        ("BB-1", "GE3/0/0", "BB-2", "GE3/0/0"),
+        ("BB-1", "GE3/0/1", "PB-1", "GE3/0/1"),
+        ("BB-1", "GE3/0/2", "C-1", "GE3/0/2"),
+        ("BB-2", "GE3/0/1", "PB-2", "GE3/0/1"),
+        ("BB-2", "GE3/0/2", "C-2", "GE3/0/2"),
+        ("PB-1", "GE3/0/0", "PB-2", "GE3/0/0"),
+        ("PB-1", "GE3/0/2", "A_MB_1", "GE3/0/2"),
+        ("PB-1", "GE3/0/3", "B_MB_1", "GE3/0/3"),
+        ("PB-1", "GE3/0/4", "PC-1", "GE3/0/4"),
+        ("PB-1", "GE3/0/5", "VPN_RR-1", "GE3/0/5"),
+        ("PB-2", "GE3/0/2", "A_MB_2", "GE3/0/2"),
+        ("PB-2", "GE3/0/3", "B_MB_2", "GE3/0/3"),
+        ("PB-2", "GE3/0/4", "PC-2", "GE3/0/4"),
+        ("PB-2", "GE3/0/5", "VPN_RR-2", "GE3/0/5"),
+        ("VPN_RR-1", "GE3/0/0", "VPN_RR-2", "GE3/0/0"),
+        ("A_MB_1", "GE3/0/0", "A_MB_2", "GE3/0/0"),
+        ("A_MB_1", "GE3/0/8", "A-BRAS", "GE3/0/0"),
+        ("A_MB_2", "GE3/0/8", "A-BRAS", "GE3/0/1"),
+        ("B_MB_1", "GE3/0/0", "B_MB_2", "GE3/0/0"),
+        ("B_MB_1", "GE3/0/8", "B-BRAS", "GE3/0/0"),
+        ("B_MB_2", "GE3/0/8", "B-BRAS", "GE3/0/1"),
+        ("PC-1", "GE3/0/0", "PC-2", "GE3/0/0"),
+        ("PC-1", "GE3/0/8", "S-11", "GE1/0/1"),
+        ("PC-2", "GE3/0/8", "S-11", "GE1/0/2"),
+        ("C-1", "GE3/0/0", "C-2", "GE3/0/0"),
+        ("C-1", "GE3/0/8", "S-12", "GE1/0/1"),
+        ("C-2", "GE3/0/8", "S-12", "GE1/0/2"),
+    ]
+
+    imported = 0
+    errors = []
+    for src_name, src_if, tgt_name, tgt_if in links_data:
+        if src_name not in devices:
+            errors.append(f"设备不存在: {src_name}")
+            continue
+        if tgt_name not in devices:
+            errors.append(f"设备不存在: {tgt_name}")
+            continue
+        try:
+            await TopologyService.add_link(db, topology_id, devices[src_name], src_if, devices[tgt_name], tgt_if, "import")
+            imported += 1
+        except Exception as e:
+            errors.append(f"{src_name}<->{tgt_name}: {str(e)}")
+
+    return {"imported": imported, "errors": errors}

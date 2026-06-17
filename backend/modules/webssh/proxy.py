@@ -24,6 +24,23 @@ class SSHProxySession:
         self._channel: paramiko.Channel | None = None
         self._running = False
 
+    def _connect_keyboard_interactive(self, timeout: int):
+        """使用keyboard-interactive认证连接（适用于华为路由器）"""
+        import socket
+        sock = socket.create_connection((self.device_ip, self.ssh_port), timeout=timeout)
+        transport = paramiko.Transport(sock)
+        transport.connect()
+
+        def handler(title, instructions, prompt_list):
+            return [self.password] * len(prompt_list)
+
+        transport.auth_interactive(self.username, handler)
+        if not transport.is_authenticated():
+            transport.close()
+            raise paramiko.AuthenticationException("keyboard-interactive认证失败")
+        # 用transport替换client的底层连接
+        self._ssh_client._transport = transport
+
     async def start(self):
         """启动SSH代理会话"""
         try:
@@ -34,13 +51,18 @@ class SSHProxySession:
             settings = get_settings()
             loop = asyncio.get_event_loop()
             
-            # SSH连接
-            await loop.run_in_executor(None, lambda: self._ssh_client.connect(
-                hostname=self.device_ip, port=self.ssh_port,
-                username=self.username, password=self.password,
-                timeout=settings.ssh_connect_timeout,
-                allow_agent=False, look_for_keys=False
-            ))
+            # SSH连接 - 先尝试password，失败后用keyboard-interactive
+            try:
+                await loop.run_in_executor(None, lambda: self._ssh_client.connect(
+                    hostname=self.device_ip, port=self.ssh_port,
+                    username=self.username, password=self.password,
+                    timeout=settings.ssh_connect_timeout,
+                    allow_agent=False, look_for_keys=False
+                ))
+            except paramiko.AuthenticationException:
+                # 路由器使用keyboard-interactive认证
+                logger.info("webssh_kbi_fallback", device_ip=self.device_ip)
+                await loop.run_in_executor(None, self._connect_keyboard_interactive, settings.ssh_connect_timeout)
             logger.info("webssh_ssh_connected", device_ip=self.device_ip)
             
             # 创建交互式终端
