@@ -83,14 +83,41 @@ const disconnect = () => {
 
 const handleKeyDown = (e: KeyboardEvent) => {
   if (!ws || !connected.value) return
-  // 忽略修饰键组合
-  if (e.ctrlKey || e.altKey || e.metaKey) return
+
+  // Ctrl组合键：发送终端控制字符
+  if (e.ctrlKey && !e.altKey && !e.metaKey) {
+    const ctrlMap: Record<string, string> = {
+      c: '\x03', d: '\x04', z: '\x1a', l: '\x0c',
+      a: '\x01', e: '\x05', k: '\x0b', u: '\x15',
+      w: '\x17', r: '\x12', t: '\x14', s: '\x13',
+      o: '\x0f', p: '\x10', n: '\x0e', b: '\x02',
+      f: '\x06', h: '\x08', j: '\x0a', m: '\x0d',
+      v: '\x16', x: '\x18', y: '\x19'
+    }
+    const code = ctrlMap[e.key.toLowerCase()]
+    if (code) {
+      e.preventDefault()
+      ws.send(JSON.stringify({ type: 'input', data: code }))
+    }
+    return
+  }
+
+  // 忽略Alt/Meta组合键
+  if (e.altKey || e.metaKey) return
 
   e.preventDefault()
   let data = ''
   if (e.key === 'Enter') data = '\r'
   else if (e.key === 'Backspace') data = '\x7f'
   else if (e.key === 'Tab') data = '\t'
+  else if (e.key === 'Escape') data = '\x1b'
+  else if (e.key === 'ArrowUp') data = '\x1b[A'
+  else if (e.key === 'ArrowDown') data = '\x1b[B'
+  else if (e.key === 'ArrowRight') data = '\x1b[C'
+  else if (e.key === 'ArrowLeft') data = '\x1b[D'
+  else if (e.key === 'Home') data = '\x1b[H'
+  else if (e.key === 'End') data = '\x1b[F'
+  else if (e.key === 'Delete') data = '\x1b[3~'
   else if (e.key.length === 1) data = e.key
 
   if (data) {
