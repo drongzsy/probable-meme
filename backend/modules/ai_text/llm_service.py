@@ -29,10 +29,37 @@ class LLMService:
 6. 回答要简洁专业，避免冗余"""
 
     SAFETY_FILTERS = [
+        # 文件系统破坏命令
         r"rm\s+-rf",
         r"format\s+flash",
-        r"clear\s+configuration",
+        r"format\s+harddisk",
         r"delete\s+/unreserved",
+        r"reset\s+saved-configuration",
+        r"reset\s+recycle-bin",
+        
+        # 配置清除命令
+        r"clear\s+configuration",
+        r"undo\s+configuration",
+        r"reset\s+factory",
+        
+        # 危险的系统命令
+        r"reboot",
+        r"restart",
+        r"shutdown",
+        r"power-off",
+        
+        # 网络攻击相关
+        r"ping\s+flood",
+        r"smurf",
+        r"land\s+attack",
+        
+        # 权限提升
+        r"super\s+password",
+        r"authentication-mode\s+none",
+        
+        # 配置回退（可能导致断连）
+        r"startup\s+saved-configuration",
+        r"rollback",
     ]
 
     def __init__(

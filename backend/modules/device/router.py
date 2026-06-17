@@ -98,13 +98,11 @@ async def get_topology(topology_id: int, db: AsyncSession = Depends(get_async_se
 @router.post("/devices/health-check")
 async def check_all_devices_health(
     topology_id: Optional[int] = Query(None),
-    username: Optional[str] = Query(None),
-    password: Optional[str] = Query(None),
     db: AsyncSession = Depends(get_async_session),
     current_user: dict = Depends(get_current_user)
 ):
-    """批量检查所有设备SSH健康状态并更新"""
-    results = await DeviceService.check_all_devices_health(db, topology_id, username, password)
+    """批量检查所有设备SSH健康状态并更新（从配置获取凭证，不暴露密码）"""
+    results = await DeviceService.check_all_devices_health(db, topology_id)
     return {"total": len(results), "results": results}
 
 
