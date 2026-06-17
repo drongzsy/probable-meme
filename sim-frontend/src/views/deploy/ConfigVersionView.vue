@@ -88,8 +88,8 @@ const diffResult = ref<any>(null)
 // 加载设备列表
 const loadDevices = async () => {
   try {
-    const res = await request.get('/devices')
-    devices.value = res.data || []
+    const res: any = await request.get('/devices')
+    devices.value = res || []
   } catch {
     devices.value = []
   }
@@ -100,8 +100,8 @@ const loadVersions = async () => {
   loading.value = true
   try {
     const params = selectedDevice.value ? { device_id: selectedDevice.value } : {}
-    const res = await request.get('/config-versions', { params })
-    versions.value = res.data || []
+    const res: any = await request.get('/config-versions', { params })
+    versions.value = res || []
   } catch {
     versions.value = []
   } finally {
@@ -130,10 +130,10 @@ const handleCompareVersions = async () => {
     return
   }
   try {
-    const res = await request.get('/config-versions/compare', {
+    const res: any = await request.get('/config-versions/compare', {
       params: { version1: compareVersion1.value, version2: compareVersion2.value }
     })
-    diffResult.value = res.data
+    diffResult.value = res
   } catch {
     ElMessage.error('对比失败')
   }

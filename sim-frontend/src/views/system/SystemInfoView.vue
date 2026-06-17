@@ -69,7 +69,7 @@ const formatUptime = (seconds: number) => {
 
 onMounted(async () => {
   try {
-    info.value = await getSystemInfo() as Record<string, unknown>
+    info.value = await getSystemInfo() as any
   } catch {
     ElMessage.error('获取系统信息失败')
   }

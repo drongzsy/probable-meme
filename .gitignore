@@ -33,3 +33,5 @@ ollama_data/
 *.tmp
 *.bak
 ~$*
+.gstack/
+backend/.coverage

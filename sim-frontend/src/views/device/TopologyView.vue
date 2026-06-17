@@ -36,11 +36,11 @@ const loadTopology = async () => {
       getTopologyLinks(topologyId)
     ])
 
-    // 构建设备节点
+    // 构建设备节点（id统一转为字符串，确保与链路匹配）
     nodes.value = devices.map((d: any, i: number) => {
       deviceIdToIndex.value[d.id] = i
       return {
-        id: d.id,
+        id: String(d.id),
         label: d.hostname,
         status: d.status,
         type: d.device_type,
@@ -50,14 +50,14 @@ const loadTopology = async () => {
       }
     })
 
-    // 构建链路边
+    // 构建链路边（id统一转为字符串，确保与节点位置匹配）
     edges.value = links.map((l: any) => ({
-      source: l.source_device_id,
-      target: l.target_device_id,
+      source: String(l.source_device_id),
+      target: String(l.target_device_id),
       source_interface: l.source_interface,
       target_interface: l.target_interface,
       status: l.status,
-      bandwidth: l.bandwidth
+      bandwidth: l.bandwidth || ''
     }))
 
     await nextTick()
@@ -104,54 +104,79 @@ const renderGraph = () => {
     business_switch: '#1890ff'
   }
 
-  // 计算节点位置（分层布局）
+  // 计算节点位置（分层布局 - 城域网架构）
   const width = container.clientWidth || 1200
   const height = container.clientHeight || 600
-  const nodePositions: Record<number, { x: number; y: number }> = {}
+  const nodePositions: Record<string, { x: number; y: number }> = {}
 
   // 后端network_role → 前端拓扑层映射
   const roleToLayer: Record<string, string> = {
+    backbone_router: 'core',       // BB-1, BB-2 → 核心层
+    provincial_router: 'aggregation', // PB-1, PB-2 → 汇聚层
+    external_router: 'edge',       // C-1, C-2 → 边缘层
+    vpn_rr: 'edge',                // VPN_RR-1, VPN_RR-2 → 边缘层
     core_router: 'core',
-    backbone_router: 'distribution',
-    provincial_router: 'distribution',
-    external_router: 'edge',
-    vpn_rr: 'edge',
-    bras: 'access',
-    management_switch: 'access',
-    business_switch: 'access'
+    bras: 'access',                // A-BRAS, B-BRAS → 接入层
+    management_switch: 'management', // S-1, S-3, S-5 → 管理侧(左列)
+    business_switch: 'access'      // A_MB, B_MB → 接入层
   }
+
+  // 管理侧设备名称（独立一列）
+  const managementHostnames = ['S-1', 'S-3', 'S-5']
 
   // 按角色分层
   const layers: Record<string, any[]> = {
     core: [],
-    distribution: [],
+    aggregation: [],
     edge: [],
-    access: []
+    access: [],
+    management: []
   }
 
   nodes.value.forEach(node => {
+    // 管理侧设备按hostname识别
+    if (managementHostnames.includes(node.label)) {
+      layers.management.push(node)
+      return
+    }
     const role = node.network_role || 'access'
     const layer = roleToLayer[role] || 'access'
     layers[layer].push(node)
   })
 
-  // 计算每层的Y坐标
+  // 每层Y坐标
   const layerY: Record<string, number> = {
-    core: height * 0.15,
-    distribution: height * 0.4,
-    edge: height * 0.65,
-    access: height * 0.85
+    core: height * 0.12,
+    aggregation: height * 0.35,
+    edge: height * 0.58,
+    access: height * 0.82,
+    management: height * 0.5
   }
 
-  // 计算节点X坐标
-  Object.entries(layers).forEach(([role, layerNodes]) => {
-    const y = layerY[role]
-    const spacing = width / (layerNodes.length + 1)
+  // 主区域宽度（排除左侧管理列）
+  const mainWidth = width * 0.88
+  const mainOffset = width * 0.12
+  const mgmtX = width * 0.05
+
+  // 布局主区域各层
+  ;(['core', 'aggregation', 'edge', 'access'] as const).forEach(layer => {
+    const layerNodes = layers[layer]
+    if (!layerNodes.length) return
+    const y = layerY[layer]
+    const spacing = mainWidth / (layerNodes.length + 1)
     layerNodes.forEach((node: any, i: number) => {
-      const x = spacing * (i + 1)
-      nodePositions[node.id] = { x, y }
+      nodePositions[node.id] = { x: mainOffset + spacing * (i + 1), y }
     })
   })
+
+  // 布局管理侧（左列）
+  if (layers.management.length) {
+    const y = layerY.management
+    const spacing = height * 0.7 / (layers.management.length + 1)
+    layers.management.forEach((node: any, i: number) => {
+      nodePositions[node.id] = { x: mgmtX, y: y - height * 0.35 + spacing * (i + 1) }
+    })
+  }
 
   // 绘制链路（先画线，再画节点）
   edges.value.forEach(edge => {
@@ -234,7 +259,7 @@ const renderGraph = () => {
 
   const legendBg = document.createElementNS('http://www.w3.org/2000/svg', 'rect')
   legendBg.setAttribute('width', '180')
-  legendBg.setAttribute('height', '120')
+  legendBg.setAttribute('height', '140')
   legendBg.setAttribute('fill', 'white')
   legendBg.setAttribute('stroke', '#eee')
   legendBg.setAttribute('rx', '4')
@@ -252,7 +277,8 @@ const renderGraph = () => {
     { color: '#ff4d4f', label: '核心层' },
     { color: '#fa8c16', label: '汇聚层' },
     { color: '#722ed1', label: '边缘层' },
-    { color: '#1890ff', label: '接入层' }
+    { color: '#1890ff', label: '接入层' },
+    { color: '#52c41a', label: '管理侧' }
   ]
 
   legendItems.forEach((item, i) => {

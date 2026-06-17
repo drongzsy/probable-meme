@@ -128,8 +128,8 @@ const handleUploadError = () => {
 const loadDocuments = async () => {
   docsLoading.value = true
   try {
-    const res = await request.get('/ai/knowledge/documents')
-    documents.value = res.data || []
+    const res: any = await request.get('/ai/knowledge/documents')
+    documents.value = res || []
   } catch {
     documents.value = []
   } finally {
@@ -162,8 +162,8 @@ const handleSearch = async () => {
   if (!searchQuery.value.trim()) return
   searchLoading.value = true
   try {
-    const res = await request.post('/ai/knowledge/search', { query: searchQuery.value })
-    searchResults.value = res.data || []
+    const res: any = await request.post('/ai/knowledge/search', { query: searchQuery.value })
+    searchResults.value = res || []
   } catch {
     searchResults.value = []
     ElMessage.error('检索失败')

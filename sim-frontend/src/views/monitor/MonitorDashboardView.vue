@@ -148,8 +148,8 @@ let eventSource: EventSource | null = null
 // 加载拓扑列表
 const loadTopologies = async () => {
   try {
-    const res = await request.get('/topologies')
-    topologies.value = res.data || []
+    const res: any = await request.get('/topologies')
+    topologies.value = res || []
   } catch {
     topologies.value = []
   }
@@ -158,8 +158,8 @@ const loadTopologies = async () => {
 // 加载统计数据
 const loadStats = async () => {
   try {
-    const res = await request.get('/monitor/stats')
-    stats.value = res.data || stats.value
+    const res: any = await request.get('/monitor/stats')
+    stats.value = res || stats.value
   } catch {
     // 使用默认值
   }
@@ -168,8 +168,8 @@ const loadStats = async () => {
 // 加载最近告警
 const loadRecentAlarms = async () => {
   try {
-    const res = await request.get('/alarms', { params: { limit: 10 } })
-    recentAlarms.value = res.data || []
+    const res: any = await request.get('/alarms', { params: { limit: 10 } })
+    recentAlarms.value = res || []
   } catch {
     recentAlarms.value = []
   }

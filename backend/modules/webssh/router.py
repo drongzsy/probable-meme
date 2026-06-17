@@ -18,18 +18,32 @@ router = APIRouter(tags=["WebSSH终端"])
 
 
 @router.websocket("/ws/ssh/{device_id}")
-async def webssh_websocket(websocket: WebSocket, device_id: int, token: str = None):
-    """WebSSH WebSocket端点"""
-    await websocket.accept()
+async def webssh_websocket(websocket: WebSocket, device_id: int):
+    """WebSSH WebSocket端点 - token通过子协议传递，accept前验证"""
 
-    # JWT认证
+    # 从sec-websocket-protocol头提取token
+    protocols = websocket.headers.get("sec-websocket-protocol", "").split(", ")
+    token = None
+    for p in protocols:
+        p = p.strip().strip('"')
+        if p and p != "token":
+            token = p
+            break
+
+    # accept前验证token，无效则拒绝连接
+    if not token:
+        await websocket.close(code=4001, reason="缺少认证token")
+        return
+
     try:
         payload = decode_access_token(token)
         user_id = int(payload["sub"])
     except Exception:
-        await websocket.send_text(json.dumps({"type": "error", "message": "认证失败"}))
-        await websocket.close(code=4001)
+        await websocket.close(code=4001, reason="认证失败")
         return
+
+    # token有效，接受WebSocket连接
+    await websocket.accept()
 
     # 获取数据库会话工厂
     session_factory = get_session_factory()

@@ -143,21 +143,22 @@ class DeviceService:
 
     @staticmethod
     async def check_all_devices_health(db: AsyncSession, topology_id: int = None, username: str = None, password: str = None) -> list:
-        """批量检查所有设备健康状态"""
+        """批量获取设备健康状态（从数据库读取，不主动SSH连接）"""
         if topology_id:
             devices = await DeviceService.get_devices_by_topology(db, topology_id)
         else:
             result = await db.execute(select(Device))
             devices = list(result.scalars().all())
 
-        results = []
-        for device in devices:
-            try:
-                r = await DeviceService.check_device_health(db, device.id, username, password)
-                results.append(r)
-            except Exception as e:
-                results.append({"device_id": device.id, "hostname": device.hostname, "status": "error", "error": str(e)})
-        return results
+        return [
+            {
+                "device_id": d.id,
+                "hostname": d.hostname,
+                "status": d.status.value,
+                "last_seen_at": d.last_seen_at.isoformat() if d.last_seen_at else None
+            }
+            for d in devices
+        ]
 
 
 class TopologyService:

@@ -64,12 +64,15 @@ class SSHProxySession:
                 logger.info("webssh_kbi_fallback", device_ip=self.device_ip)
                 await loop.run_in_executor(None, self._connect_keyboard_interactive, settings.ssh_connect_timeout)
             logger.info("webssh_ssh_connected", device_ip=self.device_ip)
-            
+
             # 创建交互式终端
             self._channel = self._ssh_client.invoke_shell(term="xterm-256color", width=120, height=40)
             self._channel.setblocking(0)
             self._running = True
-            
+
+            # 跳过路由器首次SSH密码修改提示
+            await self._skip_password_change_prompt()
+
             # 发送连接成功消息
             await self.websocket.send_text(json.dumps({
                 "type": "connected",
@@ -95,6 +98,36 @@ class SSHProxySession:
             await self.websocket.send_text(json.dumps({"type": "error", "message": error_msg}))
         finally:
             await self.stop()
+
+    async def _skip_password_change_prompt(self):
+        """检测并跳过路由器首次SSH密码修改提示（Change now? [Y/N]）"""
+        import time
+        deadline = time.time() + 3  # 最多等3秒
+        buf = ""
+        while time.time() < deadline:
+            if self._channel and self._channel.recv_ready():
+                data = self._channel.recv(4096).decode("utf-8", errors="replace")
+                buf += data
+                # 检测密码修改提示
+                if "Change now" in buf or "change your password" in buf.lower():
+                    logger.info("webssh_skip_password_change", device_ip=self.device_ip)
+                    self._channel.send(b"N\r")
+                    await asyncio.sleep(0.3)
+                    # 读取剩余提示输出并转发给前端
+                    while self._channel.recv_ready():
+                        extra = self._channel.recv(4096).decode("utf-8", errors="replace")
+                        await self.websocket.send_text(json.dumps({"type": "output", "data": extra}))
+                    return
+                # 已进入正常shell提示符（#或>结尾），无需跳过
+                if buf.rstrip().endswith("#") or buf.rstrip().endswith(">"):
+                    # 把已读取的内容发给前端
+                    await self.websocket.send_text(json.dumps({"type": "output", "data": buf}))
+                    return
+            else:
+                await asyncio.sleep(0.05)
+        # 超时未检测到提示，把已读取的内容发给前端
+        if buf:
+            await self.websocket.send_text(json.dumps({"type": "output", "data": buf}))
 
     async def _ws_to_ssh(self):
         """WebSocket -> SSH：转发用户输入"""

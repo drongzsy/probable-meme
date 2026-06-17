@@ -92,8 +92,8 @@ const currentAlarm = ref<any>(null)
 // 加载设备列表
 const loadDevices = async () => {
   try {
-    const res = await request.get('/devices')
-    devices.value = res.data || []
+    const res: any = await request.get('/devices')
+    devices.value = res || []
   } catch {
     devices.value = []
   }
@@ -106,8 +106,8 @@ const loadAlarms = async () => {
     const params: any = {}
     if (filterStatus.value) params.status = filterStatus.value
     if (filterDevice.value) params.device_id = filterDevice.value
-    const res = await request.get('/alarms', { params })
-    alarms.value = res.data || []
+    const res: any = await request.get('/alarms', { params })
+    alarms.value = res || []
   } catch {
     alarms.value = []
   } finally {

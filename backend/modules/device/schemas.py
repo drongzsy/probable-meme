@@ -78,7 +78,8 @@ class TopologyLinkResponse(BaseModel):
     target_interface: str
     link_type: str
     status: str
-    discovery_source: Optional[str]
+    bandwidth: Optional[str] = None
+    discovery_source: Optional[str] = None
 
     class Config:
         from_attributes = True

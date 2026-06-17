@@ -166,8 +166,8 @@ const templateForm = ref({
 // 加载设备列表
 const loadDevices = async () => {
   try {
-    const res = await request.get('/devices')
-    devices.value = res.data || []
+    const res: any = await request.get('/devices')
+    devices.value = res || []
   } catch {
     devices.value = []
   }
@@ -177,8 +177,8 @@ const loadDevices = async () => {
 const loadTasks = async () => {
   tasksLoading.value = true
   try {
-    const res = await request.get('/deploy/tasks')
-    tasks.value = res.data || []
+    const res: any = await request.get('/deploy/tasks')
+    tasks.value = res || []
   } catch {
     tasks.value = []
   } finally {
@@ -190,8 +190,8 @@ const loadTasks = async () => {
 const loadTemplates = async () => {
   templatesLoading.value = true
   try {
-    const res = await request.get('/config-templates')
-    templates.value = res.data || []
+    const res: any = await request.get('/config-templates')
+    templates.value = res || []
   } catch {
     templates.value = []
   } finally {
@@ -229,13 +229,13 @@ const handleValidate = async () => {
     return
   }
   try {
-    const res = await request.post('/deploy/validate', {
+    const res: any = await request.post('/deploy/validate', {
       config_content: deployForm.value.config_content
     })
-    if (res.data?.valid) {
+    if (res?.valid) {
       ElMessage.success('配置校验通过')
     } else {
-      ElMessage.warning(`配置校验失败: ${res.data?.errors?.join(', ')}`)
+      ElMessage.warning(`配置校验失败: ${res?.errors?.join(', ')}`)
     }
   } catch (error: any) {
     ElMessage.error('校验失败')
@@ -245,8 +245,8 @@ const handleValidate = async () => {
 // 查看任务详情
 const handleViewDetail = async (task: any) => {
   try {
-    const res = await request.get(`/deploy/tasks/${task.id}`)
-    currentTask.value = res.data
+    const res: any = await request.get(`/deploy/tasks/${task.id}`)
+    currentTask.value = res
     detailDialogVisible.value = true
   } catch {
     ElMessage.error('获取详情失败')

@@ -9,14 +9,17 @@
       <el-tag v-if="connected" type="success">已连接</el-tag>
       <el-tag v-else type="info">未连接</el-tag>
     </div>
-    <div ref="terminalEl" style="width: 100%; height: calc(100vh - 220px); background: #1e1e1e; border-radius: 8px; padding: 8px"></div>
+    <div ref="terminalEl" style="width: 100%; height: calc(100vh - 220px); border-radius: 8px; overflow: hidden"></div>
   </div>
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted, onBeforeUnmount } from 'vue'
+import { ref, onMounted, onBeforeUnmount, nextTick } from 'vue'
 import { useRoute } from 'vue-router'
 import { getDevices } from '../../api/device'
+import { Terminal } from 'xterm'
+import { FitAddon } from 'xterm-addon-fit'
+import 'xterm/css/xterm.css'
 
 const route = useRoute()
 const devices = ref<any[]>([])
@@ -24,6 +27,8 @@ const selectedDeviceId = ref<number | null>(null)
 const connected = ref(false)
 const terminalEl = ref<HTMLElement>()
 let ws: WebSocket | null = null
+let terminal: Terminal | null = null
+let fitAddon: FitAddon | null = null
 
 const loadDevices = async () => {
   try {
@@ -36,41 +41,100 @@ const loadDevices = async () => {
   } catch {}
 }
 
+const initTerminal = () => {
+  if (!terminalEl.value) return
+  terminalEl.value.innerHTML = ''
+
+  terminal = new Terminal({
+    theme: {
+      background: '#1e1e1e',
+      foreground: '#0f0',
+      cursor: '#0f0',
+      cursorAccent: '#1e1e1e'
+    },
+    fontFamily: 'monospace',
+    fontSize: 14,
+    cursorBlink: true,
+    scrollback: 10000,
+    convertEol: true
+  })
+
+  fitAddon = new FitAddon()
+  terminal.loadAddon(fitAddon)
+  terminal.open(terminalEl.value)
+  fitAddon.fit()
+
+  // 监听窗口大小变化
+  const resizeObserver = new ResizeObserver(() => {
+    if (fitAddon && terminal) {
+      fitAddon.fit()
+      // 通知后端终端大小变化
+      if (ws && connected.value) {
+        ws.send(JSON.stringify({
+          type: 'resize',
+          cols: terminal.cols,
+          rows: terminal.rows
+        }))
+      }
+    }
+  })
+  resizeObserver.observe(terminalEl.value)
+
+  // 终端输入 → WebSocket
+  terminal.onData((data: string) => {
+    if (ws && connected.value) {
+      ws.send(JSON.stringify({ type: 'input', data }))
+    }
+  })
+}
+
 const connect = () => {
   if (!selectedDeviceId.value) return
+
+  // 初始化终端
+  if (!terminal) {
+    initTerminal()
+  }
+
   const token = localStorage.getItem('token')
   const protocol = window.location.protocol === 'https:' ? 'wss' : 'ws'
   const host = window.location.host
-  ws = new WebSocket(`${protocol}://${host}/api/v1/ws/ssh/${selectedDeviceId.value}?token=${token}`)
+  // 通过WebSocket子协议传递token，避免URL参数暴露
+  ws = new WebSocket(`${protocol}://${host}/api/v1/ws/ssh/${selectedDeviceId.value}`, ['token', token || ''])
 
   ws.onopen = () => {
     connected.value = true
-    appendToTerminal('已连接到设备\n')
+    if (terminal) {
+      terminal.writeln('已连接到设备')
+    }
   }
 
   ws.onmessage = (event) => {
     try {
       const msg = JSON.parse(event.data)
-      if (msg.type === 'output') {
-        appendToTerminal(msg.data)
-      } else if (msg.type === 'error') {
-        appendToTerminal(`\x1b[31m${msg.message}\x1b[0m\n`)
+      if (msg.type === 'output' && terminal) {
+        terminal.write(msg.data)
+      } else if (msg.type === 'error' && terminal) {
+        terminal.writeln(`\x1b[31m${msg.message}\x1b[0m`)
+      } else if (msg.type === 'connected' && terminal) {
+        terminal.writeln(msg.message)
       }
     } catch {}
   }
 
   ws.onclose = () => {
     connected.value = false
-    appendToTerminal('\n连接已断开\n')
+    if (terminal) {
+      terminal.writeln('\n连接已断开')
+    }
   }
 
   ws.onerror = () => {
     connected.value = false
-    appendToTerminal('\x1b[31m连接错误\x1b[0m\n')
+    if (terminal) {
+      terminal.writeln('\x1b[31m连接错误\x1b[0m')
+    }
   }
-
-  // 键盘输入
-  document.addEventListener('keydown', handleKeyDown)
 }
 
 const disconnect = () => {
@@ -78,91 +142,12 @@ const disconnect = () => {
     ws.close()
     ws = null
   }
-  document.removeEventListener('keydown', handleKeyDown)
-}
-
-const handleKeyDown = (e: KeyboardEvent) => {
-  if (!ws || !connected.value) return
-
-  // Ctrl+C: 选中文本时复制，未选中时发送中断信号
-  if (e.ctrlKey && e.key.toLowerCase() === 'c') {
-    const selection = window.getSelection()
-    if (selection && selection.toString().length > 0) {
-      // 有选中文本，让浏览器处理复制
-      return
-    }
-    // 无选中文本，发送终端中断信号
-    e.preventDefault()
-    ws.send(JSON.stringify({ type: 'input', data: '\x03' }))
-    return
+  if (terminal) {
+    terminal.dispose()
+    terminal = null
+    fitAddon = null
   }
-
-  // Ctrl+V: 从剪贴板粘贴
-  if (e.ctrlKey && e.key.toLowerCase() === 'v') {
-    e.preventDefault()
-    navigator.clipboard.readText().then(text => {
-      if (text && ws) {
-        ws.send(JSON.stringify({ type: 'input', data: text }))
-      }
-    }).catch(() => {})
-    return
-  }
-
-  // 其他Ctrl组合键：发送终端控制字符
-  if (e.ctrlKey && !e.altKey && !e.metaKey) {
-    const ctrlMap: Record<string, string> = {
-      d: '\x04', z: '\x1a', l: '\x0c',
-      a: '\x01', e: '\x05', k: '\x0b', u: '\x15',
-      w: '\x17', r: '\x12', t: '\x14', s: '\x13',
-      o: '\x0f', p: '\x10', n: '\x0e', b: '\x02',
-      f: '\x06', h: '\x08', j: '\x0a', m: '\x0d',
-      x: '\x18', y: '\x19'
-    }
-    const code = ctrlMap[e.key.toLowerCase()]
-    if (code) {
-      e.preventDefault()
-      ws.send(JSON.stringify({ type: 'input', data: code }))
-    }
-    return
-  }
-
-  // 忽略Alt/Meta组合键
-  if (e.altKey || e.metaKey) return
-
-  e.preventDefault()
-  let data = ''
-  if (e.key === 'Enter') data = '\r'
-  else if (e.key === 'Backspace') data = '\x7f'
-  else if (e.key === 'Tab') data = '\t'
-  else if (e.key === 'Escape') data = '\x1b'
-  else if (e.key === 'ArrowUp') data = '\x1b[A'
-  else if (e.key === 'ArrowDown') data = '\x1b[B'
-  else if (e.key === 'ArrowRight') data = '\x1b[C'
-  else if (e.key === 'ArrowLeft') data = '\x1b[D'
-  else if (e.key === 'Home') data = '\x1b[H'
-  else if (e.key === 'End') data = '\x1b[F'
-  else if (e.key === 'Delete') data = '\x1b[3~'
-  else if (e.key.length === 1) data = e.key
-
-  if (data) {
-    ws.send(JSON.stringify({ type: 'input', data }))
-  }
-}
-
-const appendToTerminal = (text: string) => {
-  if (!terminalEl.value) return
-  const pre = terminalEl.value.querySelector('pre') || document.createElement('pre')
-  if (!terminalEl.value.querySelector('pre')) {
-    pre.style.color = '#0f0'
-    pre.style.fontFamily = 'monospace'
-    pre.style.fontSize = '14px'
-    pre.style.margin = '0'
-    pre.style.whiteSpace = 'pre-wrap'
-    pre.style.wordBreak = 'break-all'
-    terminalEl.value.appendChild(pre)
-  }
-  pre.textContent += text
-  pre.scrollTop = pre.scrollHeight
+  connected.value = false
 }
 
 onMounted(loadDevices)

@@ -1,5 +1,6 @@
 """统一异常定义与全局异常处理器"""
 from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from core.logger import get_logger
 
@@ -45,6 +46,16 @@ def register_exception_handlers(app: FastAPI):
     async def app_exception_handler(request: Request, exc: AppException):
         return JSONResponse(status_code=exc.status_code, content={
             "error": type(exc).__name__, "message": exc.message, "detail": exc.detail
+        })
+
+    @app.exception_handler(RequestValidationError)
+    async def validation_exception_handler(request: Request, exc: RequestValidationError):
+        errors = []
+        for err in exc.errors():
+            loc = " → ".join(str(l) for l in err.get("loc", []))
+            errors.append({"field": loc, "message": err.get("msg", "参数错误")})
+        return JSONResponse(status_code=422, content={
+            "error": "ValidationError", "message": "请求参数验证失败", "detail": errors
         })
 
     @app.exception_handler(Exception)
