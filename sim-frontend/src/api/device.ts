@@ -16,3 +16,5 @@ export const getTopologies = () => request.get('/topologies')
 export const createTopology = (data: any) => request.post('/topologies', data)
 
 export const getTopologyLinks = (topologyId: number) => request.get(`/topologies/${topologyId}/links`)
+
+export const discoverTopologyLinks = (topologyId: number) => request.post(`/topologies/${topologyId}/discover`)

@@ -163,6 +163,153 @@ class DeviceService:
 
 class TopologyService:
     @staticmethod
+    async def discover_via_lldp(db: AsyncSession, topology_id: int) -> dict:
+        """SSH连接所有设备执行 display lldp neighbor brief，解析结果，更新topology_link表"""
+        import socket
+        import paramiko
+        import re
+        from modules.device.lldp_parser import parse_lldp_neighbor_brief, build_neighbor_pairs
+
+        # 获取拓扑下所有设备
+        devices = await DeviceService.get_devices_by_topology(db, topology_id)
+        if not devices:
+            return {"discovered": 0, "imported": 0, "links": [], "errors": ["拓扑下无设备"]}
+
+        settings = get_settings()
+        loop = asyncio.get_event_loop()
+
+        # 构建 hostname->device 映射
+        hostname_map = {d.hostname: d for d in devices}
+
+        # SSH连接每台设备获取LLDP邻居
+        all_neighbors = {}  # hostname -> [neighbor_dicts]
+        errors = []
+        ssh_success = 0
+        ssh_failed = 0
+
+        async def _ssh_get_lldp(device):
+            """SSH连接设备执行display lldp neighbor brief"""
+            creds = await DeviceService.get_device_credentials(device)
+            username = creds["username"]
+            password = creds["password"]
+            ip = device.mgmt_ip
+            port = device.ssh_port
+            timeout = settings.ssh_connect_timeout
+
+            def _do_ssh():
+                client = paramiko.SSHClient()
+                client.set_missing_host_key_policy(paramiko.AutoAddPolicy())
+                try:
+                    # 先尝试password认证
+                    try:
+                        client.connect(hostname=ip, port=port, username=username,
+                                       password=password, timeout=timeout,
+                                       allow_agent=False, look_for_keys=False)
+                    except paramiko.AuthenticationException:
+                        # 回退keyboard-interactive（华为路由器）
+                        client.close()
+                        sock = socket.create_connection((ip, port), timeout=timeout)
+                        transport = paramiko.Transport(sock)
+                        transport.connect()
+                        def handler(title, instructions, prompt_list):
+                            return [password] * len(prompt_list)
+                        transport.auth_interactive(username, handler)
+                        if not transport.is_authenticated():
+                            transport.close()
+                            raise paramiko.AuthenticationException("keyboard-interactive认证失败")
+                        client._transport = transport
+
+                    # 执行命令
+                    stdin, stdout, stderr = client.exec_command(
+                        "display lldp neighbor brief", timeout=settings.ssh_command_timeout
+                    )
+                    output = stdout.read().decode("utf-8", errors="replace")
+                    return output
+                finally:
+                    client.close()
+
+            return await loop.run_in_executor(None, _do_ssh)
+
+        # 并发SSH获取LLDP信息
+        sem = asyncio.Semaphore(settings.topology_concurrent_ssh)
+
+        async def _fetch_with_semaphore(device):
+            async with sem:
+                try:
+                    output = await _ssh_get_lldp(device)
+                    return device.hostname, output
+                except Exception as e:
+                    return device.hostname, f"ERROR: {e}"
+
+        tasks = [_fetch_with_semaphore(d) for d in devices]
+        results = await asyncio.gather(*tasks)
+
+        for hostname, output in results:
+            if isinstance(output, str) and output.startswith("ERROR:"):
+                ssh_failed += 1
+                errors.append(f"{hostname}: {output}")
+                continue
+            if "Error" in output and "Unrecognized" in output:
+                ssh_failed += 1
+                errors.append(f"{hostname}: LLDP未启用")
+                continue
+            neighbors = parse_lldp_neighbor_brief(output)
+            if neighbors:
+                all_neighbors[hostname] = neighbors
+                ssh_success += 1
+            else:
+                errors.append(f"{hostname}: 无LLDP邻居")
+                ssh_success += 1
+
+        logger.info("lldp_discovery_ssh_done", topology_id=topology_id,
+                     success=ssh_success, failed=ssh_failed, neighbors=len(all_neighbors))
+
+        # 构建链路对（去重）
+        discovered_links = build_neighbor_pairs(all_neighbors)
+
+        # 清空旧链路，导入新链路
+        from sqlalchemy import text
+        await db.execute(text("DELETE FROM topology_link WHERE topology_id=:tid"), {"tid": topology_id})
+        await db.flush()
+
+        imported = 0
+        imported_links = []
+        for link in discovered_links:
+            src_hostname = link["src_dev"]
+            dst_hostname = link["dst_dev"]
+            if src_hostname not in hostname_map or dst_hostname not in hostname_map:
+                errors.append(f"设备不在拓扑中: {src_hostname} -> {dst_hostname}")
+                continue
+
+            new_link = TopologyLink(
+                topology_id=topology_id,
+                source_device_id=hostname_map[src_hostname].id,
+                source_interface=link["src_if"],
+                target_device_id=hostname_map[dst_hostname].id,
+                target_interface=link["dst_if"],
+                link_type=link["link_type"],
+                status="up",
+                discovery_source="lldp",
+            )
+            db.add(new_link)
+            imported += 1
+            imported_links.append(link)
+
+        await db.commit()
+
+        logger.info("lldp_discovery_complete", topology_id=topology_id,
+                     discovered=len(discovered_links), imported=imported)
+
+        return {
+            "discovered": len(discovered_links),
+            "imported": imported,
+            "ssh_success": ssh_success,
+            "ssh_failed": ssh_failed,
+            "links": imported_links,
+            "errors": errors,
+        }
+
+    @staticmethod
     async def create_topology(db: AsyncSession, data: dict) -> Topology:
         topology = Topology(**data)
         db.add(topology)

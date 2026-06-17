@@ -1,12 +1,14 @@
 <template>
   <div>
     <div style="margin-bottom: 16px; display: flex; gap: 16px; align-items: center">
-      <el-button type="primary" @click="loadTopology">刷新拓扑</el-button>
+      <el-button type="primary" @click="loadTopology" :loading="loading">刷新拓扑</el-button>
+      <el-button type="success" @click="runDiscover" :loading="discovering">LLDP自动发现</el-button>
       <el-tag type="info">设备: {{ nodes.length }}</el-tag>
       <el-tag type="success">链路: {{ edges.length }}</el-tag>
+      <el-tag v-if="discoverResult" type="warning">{{ discoverResult }}</el-tag>
     </div>
-    <div ref="graphContainer" style="width: 100%; height: calc(100vh - 200px); border: 1px solid #eee; border-radius: 8px; background: #fafafa"></div>
-    <div v-if="!nodes.length" style="text-align: center; padding: 40px; color: #999">
+    <div ref="graphContainer" style="width: 100%; height: calc(100vh - 200px); border: 1px solid #eee; border-radius: 8px; background: #fafafa; position: relative; overflow: hidden"></div>
+    <div v-if="!nodes.length && !loading" style="text-align: center; padding: 40px; color: #999">
       暂无拓扑数据，请先添加设备
     </div>
   </div>
@@ -14,72 +16,271 @@
 
 <script setup lang="ts">
 import { ref, onMounted, nextTick } from 'vue'
-import { getDevices, getTopologies, getTopologyLinks } from '../../api/device'
+import { ElMessage } from 'element-plus'
+import { getDevices, getTopologies, getTopologyLinks, discoverTopologyLinks } from '../../api/device'
 
 const graphContainer = ref<HTMLElement>()
 const nodes = ref<any[]>([])
 const edges = ref<any[]>([])
-
-// 设备ID到索引的映射
-const deviceIdToIndex = ref<Record<string, number>>({})
+const loading = ref(false)
+const discovering = ref(false)
+const discoverResult = ref('')
+const topologyId = ref(0)
 
 const loadTopology = async () => {
+  loading.value = true
   try {
-    // 获取拓扑列表（拦截器已返回response.data，无需再取.data）
     const topologies: any = await getTopologies()
     if (!topologies || !topologies.length) return
 
-    // 获取第一个拓扑的设备和链路
-    const topologyId = topologies[0].id
+    topologyId.value = topologies[0].id
     const [devices, links]: any[] = await Promise.all([
-      getDevices({ topology_id: topologyId }),
-      getTopologyLinks(topologyId)
+      getDevices({ topology_id: topologyId.value }),
+      getTopologyLinks(topologyId.value)
     ])
 
-    // 构建设备节点（id统一转为字符串，确保与链路匹配）
-    nodes.value = devices.map((d: any, i: number) => {
-      deviceIdToIndex.value[d.id] = i
-      return {
-        id: String(d.id),
-        label: d.hostname,
-        status: d.status,
-        type: d.device_type,
-        model: d.model || '',
-        mgmt_ip: d.mgmt_ip,
-        network_role: d.network_role
-      }
-    })
+    nodes.value = devices.map((d: any) => ({
+      id: String(d.id),
+      label: d.hostname,
+      status: d.status,
+      type: d.device_type,
+      model: d.model || '',
+      mgmt_ip: d.mgmt_ip,
+      network_role: d.network_role
+    }))
 
-    // 构建链路边（id统一转为字符串，确保与节点位置匹配）
     edges.value = links.map((l: any) => ({
       source: String(l.source_device_id),
       target: String(l.target_device_id),
       source_interface: l.source_interface,
       target_interface: l.target_interface,
+      link_type: l.link_type || 'physical',
       status: l.status,
-      bandwidth: l.bandwidth || ''
+      bandwidth: l.bandwidth || '',
+      discovery_source: l.discovery_source || ''
     }))
 
     await nextTick()
     renderGraph()
   } catch (e) {
     console.error('加载拓扑失败:', e)
+  } finally {
+    loading.value = false
+  }
+}
+
+const runDiscover = async () => {
+  if (!topologyId.value) {
+    ElMessage.warning('请先加载拓扑')
+    return
+  }
+  discovering.value = true
+  discoverResult.value = ''
+  try {
+    const result: any = await discoverTopologyLinks(topologyId.value)
+    discoverResult.value = `发现${result.discovered}条链路，导入${result.imported}条 (${result.ssh_success}台成功/${result.ssh_failed}台失败)`
+    if (result.errors && result.errors.length) {
+      console.warn('发现错误:', result.errors)
+    }
+    // Reload topology after discovery
+    await loadTopology()
+    ElMessage.success(`LLDP发现完成: ${result.imported}条链路`)
+  } catch (e: any) {
+    ElMessage.error('LLDP发现失败: ' + (e.message || e))
+  } finally {
+    discovering.value = false
+  }
+}
+
+// ==================== Force-directed layout ====================
+
+interface ForceNode {
+  id: string
+  label: string
+  x: number
+  y: number
+  vx: number
+  vy: number
+  fx: number | null
+  fy: number | null
+  degree: number
+  [key: string]: any
+}
+
+interface ForceEdge {
+  source: string
+  target: string
+  [key: string]: any
+}
+
+function computeForceLayout(
+  graphNodes: ForceNode[],
+  graphEdges: ForceEdge[],
+  width: number,
+  height: number,
+  iterations: number = 300
+): void {
+  const n = graphNodes.length
+  if (n === 0) return
+
+  // Build adjacency
+  const adj: Record<string, string[]> = {}
+  graphNodes.forEach(nd => { adj[nd.id] = [] })
+  graphEdges.forEach(e => {
+    if (adj[e.source]) adj[e.source].push(e.target)
+    if (adj[e.target]) adj[e.target].push(e.source)
+  })
+
+  // Assign degree
+  graphNodes.forEach(nd => { nd.degree = adj[nd.id]?.length || 0 })
+
+  // Initial positions: use BFS layering from highest-degree node as seed
+  const centerX = width / 2
+  const centerY = height / 2
+  const radius = Math.min(width, height) * 0.35
+
+  // BFS to assign initial layers
+  const visited = new Set<string>()
+  const queue: { id: string; layer: number }[] = []
+  const layerMap: Record<string, number> = {}
+
+  // Start from highest degree node
+  const sorted = [...graphNodes].sort((a, b) => b.degree - a.degree)
+  const seed = sorted[0]
+  queue.push({ id: seed.id, layer: 0 })
+  visited.add(seed.id)
+  layerMap[seed.id] = 0
+
+  while (queue.length > 0) {
+    const { id, layer } = queue.shift()!
+    for (const nid of (adj[id] || [])) {
+      if (!visited.has(nid)) {
+        visited.add(nid)
+        layerMap[nid] = layer + 1
+        queue.push({ id: nid, layer: layer + 1 })
+      }
+    }
+  }
+
+  // Assign initial positions based on layer (concentric circles)
+  const maxLayer = Math.max(...Object.values(layerMap), 1)
+  graphNodes.forEach(nd => {
+    const layer = layerMap[nd.id] ?? maxLayer
+    const angle = (graphNodes.filter(n => (layerMap[n.id] ?? maxLayer) === layer).indexOf(nd))
+    const layerNodes = graphNodes.filter(n => (layerMap[n.id] ?? maxLayer) === layer)
+    const idx = layerNodes.indexOf(nd)
+    const count = layerNodes.length
+    const r = (radius * (layer + 1)) / (maxLayer + 1)
+    const theta = (2 * Math.PI * idx) / count
+    nd.x = centerX + r * Math.cos(theta)
+    nd.y = centerY + r * Math.sin(theta)
+    nd.vx = 0
+    nd.vy = 0
+    nd.fx = null
+    nd.fy = null
+  })
+
+  // Force simulation parameters
+  const k = Math.sqrt((width * height) / n)  // optimal distance
+  const repulsionForce = k * k * 0.8
+  const attractionForce = 0.01
+  const gravity = 0.05
+  const damping = 0.9
+  const maxDisplacement = 50
+
+  for (let iter = 0; iter < iterations; iter++) {
+    const temp = 1 - iter / iterations  // simulated annealing temperature
+
+    // Repulsion between all pairs
+    for (let i = 0; i < n; i++) {
+      for (let j = i + 1; j < n; j++) {
+        const ni = graphNodes[i]
+        const nj = graphNodes[j]
+        let dx = ni.x - nj.x
+        let dy = ni.y - nj.y
+        let dist = Math.sqrt(dx * dx + dy * dy)
+        if (dist < 1) dist = 1
+
+        const force = repulsionForce / (dist * dist)
+        const fx = (dx / dist) * force * temp
+        const fy = (dy / dist) * force * temp
+
+        ni.vx += fx
+        ni.vy += fy
+        nj.vx -= fx
+        nj.vy -= fy
+      }
+    }
+
+    // Attraction along edges
+    const nodeMap: Record<string, ForceNode> = {}
+    graphNodes.forEach(nd => { nodeMap[nd.id] = nd })
+
+    graphEdges.forEach(e => {
+      const src = nodeMap[e.source]
+      const tgt = nodeMap[e.target]
+      if (!src || !tgt) return
+
+      let dx = tgt.x - src.x
+      let dy = tgt.y - src.y
+      let dist = Math.sqrt(dx * dx + dy * dy)
+      if (dist < 1) dist = 1
+
+      const force = attractionForce * dist
+      const fx = (dx / dist) * force
+      const fy = (dy / dist) * force
+
+      src.vx += fx
+      src.vy += fy
+      tgt.vx -= fx
+      tgt.vy -= fy
+    })
+
+    // Gravity toward center
+    graphNodes.forEach(nd => {
+      nd.vx += (centerX - nd.x) * gravity * temp
+      nd.vy += (centerY - nd.y) * gravity * temp
+    })
+
+    // Apply velocities with damping and limits
+    graphNodes.forEach(nd => {
+      if (nd.fx !== null) { nd.x = nd.fx; nd.vx = 0 }
+      if (nd.fy !== null) { nd.y = nd.fy; nd.vy = 0 }
+
+      nd.vx *= damping
+      nd.vy *= damping
+
+      // Clamp displacement
+      let disp = Math.sqrt(nd.vx * nd.vx + nd.vy * nd.vy)
+      if (disp > maxDisplacement * temp) {
+        nd.vx = (nd.vx / disp) * maxDisplacement * temp
+        nd.vy = (nd.vy / disp) * maxDisplacement * temp
+      }
+
+      nd.x += nd.vx
+      nd.y += nd.vy
+
+      // Keep within bounds with padding
+      const pad = 60
+      nd.x = Math.max(pad, Math.min(width - pad, nd.x))
+      nd.y = Math.max(pad, Math.min(height - pad, nd.y))
+    })
   }
 }
 
 const renderGraph = () => {
-  if (!graphContainer.value || !nodes.value.length) {
-    console.log('拓扑渲染跳过:', { container: !!graphContainer.value, nodeCount: nodes.value.length })
-    return
-  }
+  if (!graphContainer.value || !nodes.value.length) return
 
   const container = graphContainer.value
   container.innerHTML = ''
 
+  const width = container.clientWidth || 1200
+  const height = container.clientHeight || 600
+
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
   svg.setAttribute('width', '100%')
   svg.setAttribute('height', '100%')
-  svg.setAttribute('viewBox', '0 0 1200 600')  // 固定viewBox确保可见
+  svg.setAttribute('viewBox', `0 0 ${width} ${height}`)
   svg.style.background = '#fafafa'
 
   const colors: Record<string, string> = {
@@ -89,215 +290,298 @@ const renderGraph = () => {
     unknown: '#d9d9d9'
   }
 
-  const roleColors: Record<string, string> = {
-    core: '#ff4d4f',
-    core_router: '#ff4d4f',
-    distribution: '#fa8c16',
-    backbone_router: '#fa8c16',
-    provincial_router: '#fa8c16',
-    edge: '#722ed1',
-    external_router: '#722ed1',
-    vpn_rr: '#722ed1',
-    access: '#1890ff',
-    bras: '#1890ff',
-    management_switch: '#1890ff',
-    business_switch: '#1890ff'
-  }
+  // Build force graph
+  const forceNodes: ForceNode[] = nodes.value.map(n => ({
+    ...n,
+    x: width / 2 + (Math.random() - 0.5) * 200,
+    y: height / 2 + (Math.random() - 0.5) * 200,
+    vx: 0,
+    vy: 0,
+    fx: null,
+    fy: null,
+    degree: 0
+  }))
 
-  // 计算节点位置（分层布局 - 城域网架构）
-  const width = container.clientWidth || 1200
-  const height = container.clientHeight || 600
+  const forceEdges: ForceEdge[] = edges.value.map(e => ({
+    source: e.source,
+    target: e.target,
+    ...e
+  }))
+
+  // Run force-directed layout
+  computeForceLayout(forceNodes, forceEdges, width, height, 300)
+
+  // Build position map
   const nodePositions: Record<string, { x: number; y: number }> = {}
+  forceNodes.forEach(n => { nodePositions[n.id] = { x: n.x, y: n.y } })
 
-  // 后端network_role → 前端拓扑层映射
-  const roleToLayer: Record<string, string> = {
-    backbone_router: 'core',       // BB-1, BB-2 → 核心层
-    provincial_router: 'aggregation', // PB-1, PB-2 → 汇聚层
-    external_router: 'edge',       // C-1, C-2 → 边缘层
-    vpn_rr: 'edge',                // VPN_RR-1, VPN_RR-2 → 边缘层
-    core_router: 'core',
-    bras: 'access',                // A-BRAS, B-BRAS → 接入层
-    management_switch: 'management', // S-1, S-3, S-5 → 管理侧(左列)
-    business_switch: 'access'      // A_MB, B_MB → 接入层
-  }
+  // Define a defs section for arrow markers (optional)
+  const defs = document.createElementNS('http://www.w3.org/2000/svg', 'defs')
 
-  // 管理侧设备名称（独立一列）
-  const managementHostnames = ['S-1', 'S-3', 'S-5']
+  // Arrow marker for business links
+  const markerBiz = document.createElementNS('http://www.w3.org/2000/svg', 'marker')
+  markerBiz.setAttribute('id', 'arrow-biz')
+  markerBiz.setAttribute('markerWidth', '6')
+  markerBiz.setAttribute('markerHeight', '6')
+  markerBiz.setAttribute('refX', '6')
+  markerBiz.setAttribute('refY', '3')
+  markerBiz.setAttribute('orient', 'auto')
+  const pathBiz = document.createElementNS('http://www.w3.org/2000/svg', 'path')
+  pathBiz.setAttribute('d', 'M0,0 L6,3 L0,6 Z')
+  pathBiz.setAttribute('fill', '#52c41a')
+  markerBiz.appendChild(pathBiz)
+  defs.appendChild(markerBiz)
+  svg.appendChild(defs)
 
-  // 按角色分层
-  const layers: Record<string, any[]> = {
-    core: [],
-    aggregation: [],
-    edge: [],
-    access: [],
-    management: []
-  }
-
-  nodes.value.forEach(node => {
-    // 管理侧设备按hostname识别
-    if (managementHostnames.includes(node.label)) {
-      layers.management.push(node)
-      return
-    }
-    const role = node.network_role || 'access'
-    const layer = roleToLayer[role] || 'access'
-    layers[layer].push(node)
-  })
-
-  // 每层Y坐标
-  const layerY: Record<string, number> = {
-    core: height * 0.12,
-    aggregation: height * 0.35,
-    edge: height * 0.58,
-    access: height * 0.82,
-    management: height * 0.5
-  }
-
-  // 主区域宽度（排除左侧管理列）
-  const mainWidth = width * 0.88
-  const mainOffset = width * 0.12
-  const mgmtX = width * 0.05
-
-  // 布局主区域各层
-  ;(['core', 'aggregation', 'edge', 'access'] as const).forEach(layer => {
-    const layerNodes = layers[layer]
-    if (!layerNodes.length) return
-    const y = layerY[layer]
-    const spacing = mainWidth / (layerNodes.length + 1)
-    layerNodes.forEach((node: any, i: number) => {
-      nodePositions[node.id] = { x: mainOffset + spacing * (i + 1), y }
-    })
-  })
-
-  // 布局管理侧（左列）
-  if (layers.management.length) {
-    const y = layerY.management
-    const spacing = height * 0.7 / (layers.management.length + 1)
-    layers.management.forEach((node: any, i: number) => {
-      nodePositions[node.id] = { x: mgmtX, y: y - height * 0.35 + spacing * (i + 1) }
-    })
-  }
-
-  // 绘制链路（先画线，再画节点）
+  // Draw edges
   edges.value.forEach(edge => {
     const sourcePos = nodePositions[edge.source]
     const targetPos = nodePositions[edge.target]
     if (!sourcePos || !targetPos) return
 
     const line = document.createElementNS('http://www.w3.org/2000/svg', 'line')
-    line.setAttribute('x1', String(sourcePos.x))
-    line.setAttribute('y1', String(sourcePos.y))
-    line.setAttribute('x2', String(targetPos.x))
-    line.setAttribute('y2', String(targetPos.y))
-    line.setAttribute('stroke', edge.status === 'up' ? '#52c41a' : '#d9d9d9')
-    line.setAttribute('stroke-width', '2')
-    if (edge.status !== 'up') {
-      line.setAttribute('stroke-dasharray', '5,5')
+
+    // Offset endpoints to node boundary
+    const dx = targetPos.x - sourcePos.x
+    const dy = targetPos.y - sourcePos.y
+    const dist = Math.sqrt(dx * dx + dy * dy)
+    const nodeRadius = 30
+    const offsetX = dist > 0 ? (dx / dist) * nodeRadius : 0
+    const offsetY = dist > 0 ? (dy / dist) * nodeRadius : 0
+
+    line.setAttribute('x1', String(sourcePos.x + offsetX))
+    line.setAttribute('y1', String(sourcePos.y + offsetY))
+    line.setAttribute('x2', String(targetPos.x - offsetX))
+    line.setAttribute('y2', String(targetPos.y - offsetY))
+
+    // Style by link_type
+    if (edge.link_type === 'management') {
+      line.setAttribute('stroke', '#aaaaaa')
+      line.setAttribute('stroke-dasharray', '6,4')
+      line.setAttribute('stroke-width', '1.5')
+    } else {
+      // business link
+      line.setAttribute('stroke', '#52c41a')
+      line.setAttribute('stroke-width', '2')
     }
+
+    if (edge.status !== 'up') {
+      line.setAttribute('stroke', '#d9d9d9')
+      line.setAttribute('stroke-dasharray', '4,4')
+    }
+
     svg.appendChild(line)
 
-    // 链路标签
+    // Link label (interfaces) - only show on hover via tooltip, show small label at midpoint
     const midX = (sourcePos.x + targetPos.x) / 2
     const midY = (sourcePos.y + targetPos.y) / 2
-    const label = document.createElementNS('http://www.w3.org/2000/svg', 'text')
-    label.setAttribute('x', String(midX))
-    label.setAttribute('y', String(midY - 8))
-    label.setAttribute('text-anchor', 'middle')
-    label.setAttribute('font-size', '9')
-    label.setAttribute('fill', '#999')
-    label.textContent = edge.bandwidth || ''
-    svg.appendChild(label)
+    const labelText = `${edge.source_interface}↔${edge.target_interface}`
+    const label = document.createElementNS('http://www.w3.org/2000/svg', 'title')
+    label.textContent = labelText
+
+    // Small dot at midpoint for hover target
+    const hoverDot = document.createElementNS('http://www.w3.org/2000/svg', 'circle')
+    hoverDot.setAttribute('cx', String(midX))
+    hoverDot.setAttribute('cy', String(midY))
+    hoverDot.setAttribute('r', '4')
+    hoverDot.setAttribute('fill', 'transparent')
+    hoverDot.setAttribute('cursor', 'pointer')
+    hoverDot.appendChild(label)
+    svg.appendChild(hoverDot)
   })
 
-  // 绘制节点
-  nodes.value.forEach(node => {
+  // Draw nodes
+  forceNodes.forEach(node => {
     const pos = nodePositions[node.id]
     if (!pos) return
 
     const g = document.createElementNS('http://www.w3.org/2000/svg', 'g')
+    g.setAttribute('cursor', 'pointer')
 
-    // 节点背景
-    const rect = document.createElementNS('http://www.w3.org/2000/svg', 'rect')
-    rect.setAttribute('x', String(pos.x - 55))
-    rect.setAttribute('y', String(pos.y - 25))
-    rect.setAttribute('width', '110')
-    rect.setAttribute('height', '50')
-    rect.setAttribute('rx', '8')
-    rect.setAttribute('fill', colors[node.status] || '#d9d9d9')
-    rect.setAttribute('stroke', roleColors[node.network_role] || '#333')
-    rect.setAttribute('stroke-width', '2')
-    g.appendChild(rect)
+    // Circle background based on status
+    const circle = document.createElementNS('http://www.w3.org/2000/svg', 'circle')
+    circle.setAttribute('cx', String(pos.x))
+    circle.setAttribute('cy', String(pos.y))
+    circle.setAttribute('r', '26')
+    circle.setAttribute('fill', colors[node.status] || '#d9d9d9')
+    circle.setAttribute('stroke', '#333')
+    circle.setAttribute('stroke-width', '2')
+    g.appendChild(circle)
 
-    // 设备名称
+    // Device icon (small router symbol)
+    const iconText = document.createElementNS('http://www.w3.org/2000/svg', 'text')
+    iconText.setAttribute('x', String(pos.x))
+    iconText.setAttribute('y', String(pos.y + 2))
+    iconText.setAttribute('text-anchor', 'middle')
+    iconText.setAttribute('dominant-baseline', 'middle')
+    iconText.setAttribute('font-size', '16')
+    iconText.setAttribute('font-weight', 'bold')
+    iconText.setAttribute('fill', '#fff')
+    iconText.textContent = node.label.length <= 4 ? node.label : node.label.substring(0, 3) + '…'
+    g.appendChild(iconText)
+
+    // Hostname label below
     const text = document.createElementNS('http://www.w3.org/2000/svg', 'text')
     text.setAttribute('x', String(pos.x))
-    text.setAttribute('y', String(pos.y - 5))
+    text.setAttribute('y', String(pos.y + 40))
     text.setAttribute('text-anchor', 'middle')
-    text.setAttribute('dominant-baseline', 'middle')
-    text.setAttribute('font-size', '12')
+    text.setAttribute('font-size', '11')
     text.setAttribute('font-weight', 'bold')
     text.setAttribute('fill', '#333')
     text.textContent = node.label
     g.appendChild(text)
 
-    // IP地址
+    // IP address
     const ipText = document.createElementNS('http://www.w3.org/2000/svg', 'text')
     ipText.setAttribute('x', String(pos.x))
-    ipText.setAttribute('y', String(pos.y + 12))
+    ipText.setAttribute('y', String(pos.y + 52))
     ipText.setAttribute('text-anchor', 'middle')
     ipText.setAttribute('font-size', '9')
-    ipText.setAttribute('fill', '#666')
+    ipText.setAttribute('fill', '#999')
     ipText.textContent = node.mgmt_ip
     g.appendChild(ipText)
+
+    // Tooltip
+    const title = document.createElementNS('http://www.w3.org/2000/svg', 'title')
+    title.textContent = `${node.label}\n${node.mgmt_ip}\n类型: ${node.type}\n角色: ${node.network_role}\n状态: ${node.status}\n度: ${node.degree}`
+    g.appendChild(title)
 
     svg.appendChild(g)
   })
 
-  // 图例
+  // ==================== Legend ====================
   const legend = document.createElementNS('http://www.w3.org/2000/svg', 'g')
-  legend.setAttribute('transform', 'translate(20, 20)')
+  legend.setAttribute('transform', 'translate(16, 16)')
 
   const legendBg = document.createElementNS('http://www.w3.org/2000/svg', 'rect')
-  legendBg.setAttribute('width', '180')
-  legendBg.setAttribute('height', '140')
-  legendBg.setAttribute('fill', 'white')
-  legendBg.setAttribute('stroke', '#eee')
-  legendBg.setAttribute('rx', '4')
+  legendBg.setAttribute('x', '0')
+  legendBg.setAttribute('y', '0')
+  legendBg.setAttribute('width', '200')
+  legendBg.setAttribute('height', '190')
+  legendBg.setAttribute('fill', 'rgba(255,255,255,0.92)')
+  legendBg.setAttribute('stroke', '#ddd')
+  legendBg.setAttribute('rx', '6')
   legend.appendChild(legendBg)
 
+  // Title
   const legendTitle = document.createElementNS('http://www.w3.org/2000/svg', 'text')
-  legendTitle.setAttribute('x', '10')
-  legendTitle.setAttribute('y', '20')
-  legendTitle.setAttribute('font-size', '12')
+  legendTitle.setAttribute('x', '12')
+  legendTitle.setAttribute('y', '22')
+  legendTitle.setAttribute('font-size', '13')
   legendTitle.setAttribute('font-weight', 'bold')
+  legendTitle.setAttribute('fill', '#333')
   legendTitle.textContent = '图例'
   legend.appendChild(legendTitle)
 
-  const legendItems = [
-    { color: '#ff4d4f', label: '核心层' },
-    { color: '#fa8c16', label: '汇聚层' },
-    { color: '#722ed1', label: '边缘层' },
-    { color: '#1890ff', label: '接入层' },
-    { color: '#52c41a', label: '管理侧' }
+  // Device status legend
+  const statusItems = [
+    { color: '#52c41a', label: '在线' },
+    { color: '#d9d9d9', label: '离线' },
+    { color: '#faad14', label: '维护中' },
+    { color: '#d9d9d9', label: '未知' }
   ]
 
-  legendItems.forEach((item, i) => {
-    const rect = document.createElementNS('http://www.w3.org/2000/svg', 'rect')
-    rect.setAttribute('x', '10')
-    rect.setAttribute('y', String(35 + i * 20))
-    rect.setAttribute('width', '12')
-    rect.setAttribute('height', '12')
-    rect.setAttribute('fill', item.color)
-    rect.setAttribute('rx', '2')
-    legend.appendChild(rect)
+  const statusTitle = document.createElementNS('http://www.w3.org/2000/svg', 'text')
+  statusTitle.setAttribute('x', '12')
+  statusTitle.setAttribute('y', '44')
+  statusTitle.setAttribute('font-size', '11')
+  statusTitle.setAttribute('fill', '#666')
+  statusTitle.textContent = '设备状态:'
+  legend.appendChild(statusTitle)
+
+  statusItems.forEach((item, i) => {
+    const cx = 20 + i * 48
+    const circle = document.createElementNS('http://www.w3.org/2000/svg', 'circle')
+    circle.setAttribute('cx', String(cx))
+    circle.setAttribute('cy', '60')
+    circle.setAttribute('r', '6')
+    circle.setAttribute('fill', item.color)
+    circle.setAttribute('stroke', '#333')
+    circle.setAttribute('stroke-width', '1')
+    legend.appendChild(circle)
 
     const text = document.createElementNS('http://www.w3.org/2000/svg', 'text')
-    text.setAttribute('x', '28')
-    text.setAttribute('y', String(45 + i * 20))
-    text.setAttribute('font-size', '11')
+    text.setAttribute('x', String(cx + 10))
+    text.setAttribute('y', '64')
+    text.setAttribute('font-size', '9')
+    text.setAttribute('fill', '#666')
     text.textContent = item.label
     legend.appendChild(text)
   })
+
+  // Link type legend
+  const linkTitle = document.createElementNS('http://www.w3.org/2000/svg', 'text')
+  linkTitle.setAttribute('x', '12')
+  linkTitle.setAttribute('y', '90')
+  linkTitle.setAttribute('font-size', '11')
+  linkTitle.setAttribute('fill', '#666')
+  linkTitle.textContent = '链路类型:'
+  legend.appendChild(linkTitle)
+
+  // Business link (solid green)
+  const bizLine = document.createElementNS('http://www.w3.org/2000/svg', 'line')
+  bizLine.setAttribute('x1', '16')
+  bizLine.setAttribute('y1', '108')
+  bizLine.setAttribute('x2', '56')
+  bizLine.setAttribute('y2', '108')
+  bizLine.setAttribute('stroke', '#52c41a')
+  bizLine.setAttribute('stroke-width', '2.5')
+  legend.appendChild(bizLine)
+
+  const bizLabel = document.createElementNS('http://www.w3.org/2000/svg', 'text')
+  bizLabel.setAttribute('x', '64')
+  bizLabel.setAttribute('y', '112')
+  bizLabel.setAttribute('font-size', '11')
+  bizLabel.setAttribute('fill', '#333')
+  bizLabel.textContent = '业务链路 (实线)'
+  legend.appendChild(bizLabel)
+
+  // Management link (dashed gray)
+  const mgmtLine = document.createElementNS('http://www.w3.org/2000/svg', 'line')
+  mgmtLine.setAttribute('x1', '16')
+  mgmtLine.setAttribute('y1', '130')
+  mgmtLine.setAttribute('x2', '56')
+  mgmtLine.setAttribute('y2', '130')
+  mgmtLine.setAttribute('stroke', '#aaaaaa')
+  mgmtLine.setAttribute('stroke-width', '1.5')
+  mgmtLine.setAttribute('stroke-dasharray', '6,4')
+  legend.appendChild(mgmtLine)
+
+  const mgmtLabel = document.createElementNS('http://www.w3.org/2000/svg', 'text')
+  mgmtLabel.setAttribute('x', '64')
+  mgmtLabel.setAttribute('y', '134')
+  mgmtLabel.setAttribute('font-size', '11')
+  mgmtLabel.setAttribute('fill', '#333')
+  mgmtLabel.textContent = '管理链路 (虚线)'
+  legend.appendChild(mgmtLabel)
+
+  // Down link (dashed gray)
+  const downLine = document.createElementNS('http://www.w3.org/2000/svg', 'line')
+  downLine.setAttribute('x1', '16')
+  downLine.setAttribute('y1', '152')
+  downLine.setAttribute('x2', '56')
+  downLine.setAttribute('y2', '152')
+  downLine.setAttribute('stroke', '#d9d9d9')
+  downLine.setAttribute('stroke-width', '2')
+  downLine.setAttribute('stroke-dasharray', '4,4')
+  legend.appendChild(downLine)
+
+  const downLabel = document.createElementNS('http://www.w3.org/2000/svg', 'text')
+  downLabel.setAttribute('x', '64')
+  downLabel.setAttribute('y', '156')
+  downLabel.setAttribute('font-size', '11')
+  downLabel.setAttribute('fill', '#333')
+  downLabel.textContent = '链路故障'
+  legend.appendChild(downLabel)
+
+  // Discovery source
+  const discLabel = document.createElementNS('http://www.w3.org/2000/svg', 'text')
+  discLabel.setAttribute('x', '12')
+  discLabel.setAttribute('y', '178')
+  discLabel.setAttribute('font-size', '10')
+  discLabel.setAttribute('fill', '#999')
+  discLabel.textContent = `发现源: LLDP | 节点: ${nodes.value.length} | 链路: ${edges.value.length}`
+  legend.appendChild(discLabel)
 
   svg.appendChild(legend)
   container.appendChild(svg)

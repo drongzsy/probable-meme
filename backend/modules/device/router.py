@@ -111,6 +111,20 @@ async def get_topology_links(topology_id: int, db: AsyncSession = Depends(get_as
     return await TopologyService.get_links(db, topology_id)
 
 
+@router.post("/topologies/{topology_id}/discover")
+async def discover_topology_links(topology_id: int, db: AsyncSession = Depends(get_async_session), current_user: dict = Depends(get_current_user)):
+    """LLDP自动发现拓扑链路 - SSH连接所有设备执行display lldp neighbor brief，解析结果更新拓扑"""
+    if current_user["role"] not in ["admin"]:
+        raise HTTPException(status_code=403, detail="需要管理员权限")
+    try:
+        result = await TopologyService.discover_via_lldp(db, topology_id)
+        return result
+    except ValueError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"LLDP发现失败: {str(e)}")
+
+
 @router.post("/topologies/{topology_id}/links")
 async def create_topology_link(topology_id: int, data: dict, db: AsyncSession = Depends(get_async_session), current_user: dict = Depends(get_current_user)):
     """创建拓扑链路"""
