@@ -84,7 +84,18 @@ const disconnect = () => {
 const handleKeyDown = (e: KeyboardEvent) => {
   if (!ws || !connected.value) return
 
-  // Ctrl组合键：发送终端控制字符
+  // Ctrl+V: 粘贴（从剪贴板读取文本发送到终端）
+  if (e.ctrlKey && e.key.toLowerCase() === 'v') {
+    e.preventDefault()
+    navigator.clipboard.readText().then(text => {
+      if (text && ws) {
+        ws.send(JSON.stringify({ type: 'input', data: text }))
+      }
+    }).catch(() => {})
+    return
+  }
+
+  // Ctrl组合键：发送终端控制字符（排除Ctrl+V，上面已处理）
   if (e.ctrlKey && !e.altKey && !e.metaKey) {
     const ctrlMap: Record<string, string> = {
       c: '\x03', d: '\x04', z: '\x1a', l: '\x0c',
@@ -92,7 +103,7 @@ const handleKeyDown = (e: KeyboardEvent) => {
       w: '\x17', r: '\x12', t: '\x14', s: '\x13',
       o: '\x0f', p: '\x10', n: '\x0e', b: '\x02',
       f: '\x06', h: '\x08', j: '\x0a', m: '\x0d',
-      v: '\x16', x: '\x18', y: '\x19'
+      x: '\x18', y: '\x19'
     }
     const code = ctrlMap[e.key.toLowerCase()]
     if (code) {
