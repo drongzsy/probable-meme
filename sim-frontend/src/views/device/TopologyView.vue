@@ -91,15 +91,35 @@ const renderGraph = () => {
 
   const roleColors: Record<string, string> = {
     core: '#ff4d4f',
+    core_router: '#ff4d4f',
     distribution: '#fa8c16',
+    backbone_router: '#fa8c16',
+    provincial_router: '#fa8c16',
+    edge: '#722ed1',
+    external_router: '#722ed1',
+    vpn_rr: '#722ed1',
     access: '#1890ff',
-    edge: '#722ed1'
+    bras: '#1890ff',
+    management_switch: '#1890ff',
+    business_switch: '#1890ff'
   }
 
   // 计算节点位置（分层布局）
   const width = container.clientWidth || 1200
   const height = container.clientHeight || 600
   const nodePositions: Record<number, { x: number; y: number }> = {}
+
+  // 后端network_role → 前端拓扑层映射
+  const roleToLayer: Record<string, string> = {
+    core_router: 'core',
+    backbone_router: 'distribution',
+    provincial_router: 'distribution',
+    external_router: 'edge',
+    vpn_rr: 'edge',
+    bras: 'access',
+    management_switch: 'access',
+    business_switch: 'access'
+  }
 
   // 按角色分层
   const layers: Record<string, any[]> = {
@@ -111,8 +131,8 @@ const renderGraph = () => {
 
   nodes.value.forEach(node => {
     const role = node.network_role || 'access'
-    if (layers[role]) layers[role].push(node)
-    else layers.access.push(node)
+    const layer = roleToLayer[role] || 'access'
+    layers[layer].push(node)
   })
 
   // 计算每层的Y坐标
