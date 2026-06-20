@@ -187,7 +187,11 @@ class OpenAICompatibleProvider(LLMProvider):
             headers=self._build_headers(),
         )
         resp.raise_for_status()
-        return resp.json()["choices"][0]["message"]["content"]
+        message = resp.json()["choices"][0]["message"]
+        content = message.get("content") or ""
+        if not content:
+            content = message.get("reasoning_content") or ""
+        return content
 
     async def stream(
         self,
@@ -211,7 +215,7 @@ class OpenAICompatibleProvider(LLMProvider):
                         break
                     chunk = json.loads(data_str)
                     delta = chunk["choices"][0].get("delta", {})
-                    content = delta.get("content", "")
+                    content = delta.get("content") or delta.get("reasoning_content") or ""
                     if content:
                         yield content
 

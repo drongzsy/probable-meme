@@ -29,7 +29,7 @@ class RAGWebUIClient:
 
     async def _ensure_client(self) -> httpx.AsyncClient:
         if self._client is None:
-            self._client = httpx.AsyncClient(timeout=30, follow_redirects=False)
+            self._client = httpx.AsyncClient(timeout=60, follow_redirects=False)
         return self._client
 
     async def __aenter__(self):

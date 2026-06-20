@@ -290,11 +290,15 @@ const renderGraph = () => {
     unknown: '#d9d9d9'
   }
 
-  // Build force graph
-  const forceNodes: ForceNode[] = nodes.value.map(n => ({
+  // Build force graph - 使用确定性初始位置（基于设备ID的伪随机）
+  const seededRandom = (seed: number) => {
+    const x = Math.sin(seed * 9301 + 49297) * 49297
+    return x - Math.floor(x)
+  }
+  const forceNodes: ForceNode[] = nodes.value.map((n, idx) => ({
     ...n,
-    x: width / 2 + (Math.random() - 0.5) * 200,
-    y: height / 2 + (Math.random() - 0.5) * 200,
+    x: width / 2 + (seededRandom(parseInt(n.id) * 17 + 31) - 0.5) * 300,
+    y: height / 2 + (seededRandom(parseInt(n.id) * 23 + 47) - 0.5) * 300,
     vx: 0,
     vy: 0,
     fx: null,

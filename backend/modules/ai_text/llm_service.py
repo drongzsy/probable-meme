@@ -5,14 +5,21 @@ import re
 
 def strip_markdown_json(text: str) -> str:
     """剥离markdown代码块包裹的JSON"""
+    # 先剥离<think>...</think>思考标签（qwen3等思考模型）
+    text = re.sub(r'<think>.*?</think>', '', text, flags=re.DOTALL).strip()
+    # 剥离 "Thinking Process:" 开头的思考文本（无标签的情况）
+    if text.startswith('Thinking Process:') or text.startswith('Thinking process:'):
+        # 从后往前找最后一个JSON对象
+        pass  # 继续走下面的JSON提取逻辑
     # 匹配 ```json ... ``` 或 ``` ... ```
     match = re.search(r'```(?:json)?\s*\n?(\{.*?\})\s*\n?```', text, re.DOTALL)
     if match:
         return match.group(1).strip()
-    # 尝试直接提取JSON对象
-    match = re.search(r'(\{[^{}]*"commands"\s*:[^{}]*\})', text, re.DOTALL)
-    if match:
-        return match.group(1).strip()
+    # 从后往前找最后一个完整的JSON对象（跳过思考文本中的示例JSON）
+    matches = list(re.finditer(r'(\{[^{}]*(?:\{[^{}]*\}[^{}]*)*\})', text, re.DOTALL))
+    if matches:
+        # 取最后一个匹配（通常是实际输出而非思考过程中的示例）
+        return matches[-1].group(1).strip()
     return text.strip()
 
 import time
@@ -229,6 +236,7 @@ class LLMService:
 
         start = time.time()
         response = await self.provider.generate(prompt, system=self.SYSTEM_PROMPT)
+        logger.info("review_config_raw_response", response=response[:500])
 
         try:
             result = json.loads(strip_markdown_json(response))
