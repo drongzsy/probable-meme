@@ -97,10 +97,10 @@ const connect = () => {
   }
 
   const token = localStorage.getItem('token')
-  const protocol = window.location.protocol === 'https:' ? 'wss' : 'ws'
-  const host = window.location.host
-  // 通过WebSocket子协议传递token，避免URL参数暴露
-  ws = new WebSocket(`${protocol}://${host}/api/v1/ws/ssh/${selectedDeviceId.value}`, ['token', token || ''])
+  // WebSSH直接连接后端8000端口（绕过Vite代理，避免WebSocket转发问题）
+  const wsProtocol = window.location.protocol === 'https:' ? 'wss' : 'ws'
+  const wsHost = window.location.hostname + ':8000'
+  ws = new WebSocket(`${wsProtocol}://${wsHost}/api/v1/ws/ssh/${selectedDeviceId.value}?token=${encodeURIComponent(token || '')}`)
 
   ws.onopen = () => {
     connected.value = true
