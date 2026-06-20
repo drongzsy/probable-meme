@@ -18,27 +18,22 @@
 
       <!-- 配置审查 -->
       <el-tab-pane label="配置审查" name="review">
-        <div style="display: flex; gap: 16px; height: calc(100vh - 200px)">
-          <div style="flex: 1">
-            <h4>输入配置</h4>
-            <el-input v-model="reviewInput" type="textarea" :rows="20" placeholder="粘贴VRP配置..." />
-            <el-button type="primary" @click="handleReview" :loading="reviewLoading" style="margin-top: 8px">审查配置</el-button>
-          </div>
-          <div style="flex: 1">
+        <div style="padding: 20px">
+          <h4>输入配置</h4>
+          <el-input v-model="reviewInput" type="textarea" :rows="15" placeholder="粘贴华为VRP设备配置..." />
+          <el-button type="primary" @click="handleReview" :loading="reviewLoading" style="margin-top: 12px">审查配置</el-button>
+          <div v-if="reviewResult" style="margin-top: 20px">
             <h4>审查结果</h4>
-            <div v-if="reviewResult">
-              <p><strong>总体评估：</strong>{{ reviewResult.summary }}</p>
-              <el-table :data="reviewResult.issues" stripe>
-                <el-table-column prop="severity" label="级别" width="80">
-                  <template #default="{ row }">
-                    <el-tag :type="row.severity === 'high' ? 'danger' : row.severity === 'medium' ? 'warning' : 'info'">{{ row.severity }}</el-tag>
-                  </template>
-                </el-table-column>
-                <el-table-column prop="description" label="问题描述" />
-                <el-table-column prop="suggestion" label="建议" />
-              </el-table>
-            </div>
-            <div v-else style="color: #999; padding: 40px; text-align: center">输入配置后点击"审查配置"</div>
+            <p><strong>总体评估：</strong>{{ reviewResult.summary }}</p>
+            <el-table :data="reviewResult.issues" stripe style="margin-top: 12px">
+              <el-table-column prop="severity" label="级别" width="100">
+                <template #default="{ row }">
+                  <el-tag :type="row.severity === 'high' ? 'danger' : row.severity === 'medium' ? 'warning' : 'info'">{{ row.severity }}</el-tag>
+                </template>
+              </el-table-column>
+              <el-table-column prop="description" label="问题描述" />
+              <el-table-column prop="suggestion" label="建议" />
+            </el-table>
           </div>
         </div>
       </el-tab-pane>
