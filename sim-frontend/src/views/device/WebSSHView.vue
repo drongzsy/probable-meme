@@ -97,12 +97,16 @@ const connect = () => {
   }
 
   const token = localStorage.getItem('token')
+  console.log('[WebSSH] Token:', token ? token.substring(0, 20) + '...' : 'MISSING')
   // WebSSH直接连接后端8000端口（绕过Vite代理，避免WebSocket转发问题）
   const wsProtocol = window.location.protocol === 'https:' ? 'wss' : 'ws'
   const wsHost = window.location.hostname + ':8000'
-  ws = new WebSocket(`${wsProtocol}://${wsHost}/api/v1/ws/ssh/${selectedDeviceId.value}?token=${encodeURIComponent(token || '')}`)
+  const wsUrl = `${wsProtocol}://${wsHost}/api/v1/ws/ssh/${selectedDeviceId.value}?token=${encodeURIComponent(token || '')}`
+  console.log('[WebSSH] Connecting to:', wsUrl.substring(0, 80) + '...')
+  ws = new WebSocket(wsUrl)
 
   ws.onopen = () => {
+    console.log('[WebSSH] WebSocket onopen fired')
     connected.value = true
     if (terminal) {
       terminal.writeln('已连接到设备')
@@ -122,14 +126,16 @@ const connect = () => {
     } catch {}
   }
 
-  ws.onclose = () => {
+  ws.onclose = (event) => {
+    console.log('[WebSSH] WebSocket onclose:', event.code, event.reason)
     connected.value = false
     if (terminal) {
       terminal.writeln('\n连接已断开')
     }
   }
 
-  ws.onerror = () => {
+  ws.onerror = (err) => {
+    console.error('[WebSSH] WebSocket onerror:', err)
     connected.value = false
     if (terminal) {
       terminal.writeln('\x1b[31m连接错误\x1b[0m')
