@@ -44,11 +44,8 @@ async def webssh_websocket(websocket: WebSocket, device_id: int, token: str = No
         await websocket.close(code=4001, reason="认证失败")
         return
 
-    # token有效，接受WebSocket连接（接受子协议避免403）
-    if ws_token:
-        await websocket.accept(subprotocol="token")
-    else:
-        await websocket.accept()
+    # token有效，接受WebSocket连接
+    await websocket.accept()
 
     # 获取数据库会话工厂
     session_factory = get_session_factory()

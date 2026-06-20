@@ -78,6 +78,13 @@ class Settings(BaseSettings):
     # WebSSH
     webssh_port: int = 7681
 
+    # RAG知识库
+    rag_base_url: str = "http://localhost:80"
+    rag_username: str = "admin"
+    rag_password: str = ""
+    rag_jwt_token: str = ""
+    rag_default_kb_id: str = "1"
+
     # 日志
     log_level: str = "INFO"
     log_dir: str = "logs"

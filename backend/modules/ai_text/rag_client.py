@@ -19,8 +19,8 @@ class RAGWebUIClient:
         jwt_token: Optional[str] = None,
     ):
         settings = get_settings()
-        self.base_url = (base_url or "http://localhost:80").rstrip("/")
-        self.jwt_token = jwt_token or ""
+        self.base_url = (base_url or getattr(settings, "rag_base_url", "http://localhost:80")).rstrip("/")
+        self.jwt_token = jwt_token or getattr(settings, "rag_jwt_token", "") or ""
         self._token_expires_at: float = 0
         self._client: Optional[httpx.AsyncClient] = None
         self._username = getattr(settings, "rag_username", "admin")
@@ -53,6 +53,17 @@ class RAGWebUIClient:
 
     async def _ensure_token(self) -> None:
         """确保JWT Token有效，过期自动重新登录"""
+        # If we have a token but haven't parsed expiry yet, parse it now
+        if self.jwt_token and self._token_expires_at == 0:
+            try:
+                import base64
+                import json as _json
+                payload_b64 = self.jwt_token.split(".")[1]
+                payload_b64 += "=" * (-len(payload_b64) % 4)
+                payload = _json.loads(base64.urlsafe_b64decode(payload_b64))
+                self._token_expires_at = payload.get("exp", 0) - 300
+            except Exception:
+                self._token_expires_at = time.time() + 1500
         if self.jwt_token and time.time() < self._token_expires_at:
             return
         await self.login(self._username, self._password)

@@ -1,6 +1,20 @@
 """LLM业务服务层"""
 import json
 import re
+
+
+def strip_markdown_json(text: str) -> str:
+    """剥离markdown代码块包裹的JSON"""
+    # 匹配 ```json ... ``` 或 ``` ... ```
+    match = re.search(r'```(?:json)?\s*\n?(\{.*?\})\s*\n?```', text, re.DOTALL)
+    if match:
+        return match.group(1).strip()
+    # 尝试直接提取JSON对象
+    match = re.search(r'(\{[^{}]*"commands"\s*:[^{}]*\})', text, re.DOTALL)
+    if match:
+        return match.group(1).strip()
+    return text.strip()
+
 import time
 from typing import AsyncIterator, Optional
 
@@ -134,7 +148,7 @@ class LLMService:
         response = await self.provider.generate(prompt, system=self.SYSTEM_PROMPT)
 
         try:
-            result = json.loads(response)
+            result = json.loads(strip_markdown_json(response))
             safe_commands, warnings = self._filter_dangerous_commands(
                 result.get("commands", [])
             )
@@ -217,7 +231,7 @@ class LLMService:
         response = await self.provider.generate(prompt, system=self.SYSTEM_PROMPT)
 
         try:
-            result = json.loads(response)
+            result = json.loads(strip_markdown_json(response))
         except json.JSONDecodeError:
             result = {"issues": [], "summary": response}
 
