@@ -337,11 +337,23 @@ const renderGraph = () => {
   defs.appendChild(markerBiz)
   svg.appendChild(defs)
 
+  console.log('[Topo] nodePositions keys:', Object.keys(nodePositions).length)
+  console.log('[Topo] edges count:', edges.value.length)
+  if (edges.value.length > 0) {
+    console.log('[Topo] first edge:', edges.value[0])
+    console.log('[Topo] source pos:', nodePositions[edges.value[0].source])
+    console.log('[Topo] target pos:', nodePositions[edges.value[0].target])
+  }
+
   // Draw edges
+  let drawnEdges = 0
   edges.value.forEach(edge => {
     const sourcePos = nodePositions[edge.source]
     const targetPos = nodePositions[edge.target]
-    if (!sourcePos || !targetPos) return
+    if (!sourcePos || !targetPos) {
+      console.warn('[Topo] Edge skipped - missing position:', edge.source, edge.target)
+      return
+    }
 
     const line = document.createElementNS('http://www.w3.org/2000/svg', 'line')
 
@@ -392,7 +404,9 @@ const renderGraph = () => {
     hoverDot.setAttribute('cursor', 'pointer')
     hoverDot.appendChild(label)
     svg.appendChild(hoverDot)
+    drawnEdges++
   })
+  console.log('[Topo] drawnEdges:', drawnEdges)
 
   // Draw nodes
   forceNodes.forEach(node => {
