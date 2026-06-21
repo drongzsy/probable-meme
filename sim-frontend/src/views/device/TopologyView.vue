@@ -378,7 +378,7 @@ const renderGraph = () => {
     } else {
       // business link
       line.setAttribute('stroke', '#52c41a')
-      line.setAttribute('stroke-width', '2')
+      line.setAttribute('stroke-width', '4')
     }
 
     if (edge.status !== 'up') {
@@ -407,6 +407,18 @@ const renderGraph = () => {
     drawnEdges++
   })
   console.log('[Topo] drawnEdges:', drawnEdges)
+  console.log('[Topo] SVG viewBox:', svg.getAttribute('viewBox'))
+  console.log('[Topo] container size:', width, 'x', height)
+
+  // 调试：画一条红色对角线确认SVG可见
+  const debugLine = document.createElementNS('http://www.w3.org/2000/svg', 'line')
+  debugLine.setAttribute('x1', '10')
+  debugLine.setAttribute('y1', '10')
+  debugLine.setAttribute('x2', String(width - 10))
+  debugLine.setAttribute('y2', String(height - 10))
+  debugLine.setAttribute('stroke', 'red')
+  debugLine.setAttribute('stroke-width', '3')
+  svg.appendChild(debugLine)
 
   // Draw nodes
   forceNodes.forEach(node => {
