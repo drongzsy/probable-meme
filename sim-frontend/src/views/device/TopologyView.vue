@@ -269,6 +269,7 @@ function computeForceLayout(
 }
 
 const renderGraph = () => {
+  console.log("[Topo] renderGraph START")
   if (!graphContainer.value || !nodes.value.length) return
 
   const container = graphContainer.value
@@ -614,6 +615,7 @@ const renderGraph = () => {
   legend.appendChild(discLabel)
 
   svg.appendChild(legend)
+console.log("[Topo] Appending SVG to container");
   container.appendChild(svg)
 }
 
