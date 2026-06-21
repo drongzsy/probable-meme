@@ -118,7 +118,7 @@ function computeForceLayout(
   graphEdges: ForceEdge[],
   width: number,
   height: number,
-  iterations: number = 300
+  iterations: number = 500
 ): void {
   const n = graphNodes.length
   if (n === 0) return
@@ -182,11 +182,11 @@ function computeForceLayout(
 
   // Force simulation parameters
   const k = Math.sqrt((width * height) / n)  // optimal distance
-  const repulsionForce = k * k * 0.8
-  const attractionForce = 0.01
-  const gravity = 0.05
+  const repulsionForce = k * k * 2.0
+  const attractionForce = 0.005
+  const gravity = 0.02
   const damping = 0.9
-  const maxDisplacement = 50
+  const maxDisplacement = 80
 
   for (let iter = 0; iter < iterations; iter++) {
     const temp = 1 - iter / iterations  // simulated annealing temperature
@@ -298,8 +298,8 @@ const renderGraph = () => {
   }
   const forceNodes: ForceNode[] = nodes.value.map((n, idx) => ({
     ...n,
-    x: width / 2 + (seededRandom(parseInt(n.id) * 17 + 31) - 0.5) * 300,
-    y: height / 2 + (seededRandom(parseInt(n.id) * 23 + 47) - 0.5) * 300,
+    x: width / 2 + (seededRandom(parseInt(n.id) * 17 + 31) - 0.5) * width * 0.7,
+    y: height / 2 + (seededRandom(parseInt(n.id) * 23 + 47) - 0.5) * height * 0.7,
     vx: 0,
     vy: 0,
     fx: null,
@@ -378,8 +378,8 @@ const renderGraph = () => {
       line.setAttribute('stroke-width', '1.5')
     } else {
       // business link
-      line.setAttribute('stroke', '#52c41a')
-      line.setAttribute('stroke-width', '4')
+      line.setAttribute('stroke', '#1890ff')
+      line.setAttribute('stroke-width', '3')
     }
 
     if (edge.status !== 'up') {
