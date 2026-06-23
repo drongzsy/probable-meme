@@ -4,22 +4,35 @@ import re
 
 
 def strip_markdown_json(text: str) -> str:
-    """剥离markdown代码块包裹的JSON"""
+    """剥离markdown代码块包裹的JSON，返回纯净的JSON字符串"""
     # 先剥离<think>...</think>思考标签（qwen3等思考模型）
     text = re.sub(r'<think>.*?</think>', '', text, flags=re.DOTALL).strip()
-    # 剥离 "Thinking Process:" 开头的思考文本（无标签的情况）
-    if text.startswith('Thinking Process:') or text.startswith('Thinking process:'):
-        # 从后往前找最后一个JSON对象
-        pass  # 继续走下面的JSON提取逻辑
+    # 剥离 "Thinking Process:" 开头的思考文本
+    if 'Thinking Process:' in text or 'Thinking process:' in text:
+        # 找到最后一个{开始的JSON
+        idx = text.rfind('{')
+        if idx >= 0:
+            text = text[idx:]
     # 匹配 ```json ... ``` 或 ``` ... ```
     match = re.search(r'```(?:json)?\s*\n?(\{.*?\})\s*\n?```', text, re.DOTALL)
     if match:
         return match.group(1).strip()
-    # 从后往前找最后一个完整的JSON对象（跳过思考文本中的示例JSON）
-    matches = list(re.finditer(r'(\{[^{}]*(?:\{[^{}]*\}[^{}]*)*\})', text, re.DOTALL))
-    if matches:
-        # 取最后一个匹配（通常是实际输出而非思考过程中的示例）
-        return matches[-1].group(1).strip()
+    # 尝试找到完整的JSON对象（支持嵌套）
+    depth = 0
+    start = -1
+    for i, ch in enumerate(text):
+        if ch == '{':
+            if depth == 0:
+                start = i
+            depth += 1
+        elif ch == '}':
+            depth -= 1
+            if depth == 0 and start >= 0:
+                return text[start:i+1]
+    # 回退：找最后一个}
+    idx = text.rfind('}')
+    if idx > 0:
+        return text[:idx+1]
     return text.strip()
 
 import time
@@ -143,30 +156,45 @@ class LLMService:
         self, natural_language: str, device_model: Optional[str] = None
     ) -> dict:
         """自然语言转CLI命令"""
-        prompt = f"""请将以下网络运维需求转换为华为VRP CLI命令：
+        prompt = f"""将以下网络运维需求转换为华为VRP CLI命令。
 
 需求: {natural_language}
 设备型号: {device_model or '通用'}
 
-请以JSON格式返回：
-{{"commands": ["命令列表"], "explanation": "解释", "warnings": ["警告"]}}"""
+严格按以下JSON格式返回，不要添加任何其他内容：
+{{"commands": ["命令1", "命令2"], "explanation": "简要解释", "warnings": ["警告1"]}}
+
+注意：
+1. 只返回JSON，不要包含markdown代码块
+2. commands数组中的每个元素是一条完整的CLI命令
+3. 如果需求包含多个操作，按顺序生成所有命令"""
 
         start = time.time()
         response = await self.provider.generate(prompt, system=self.SYSTEM_PROMPT)
 
-        try:
-            result = json.loads(strip_markdown_json(response))
-            safe_commands, warnings = self._filter_dangerous_commands(
-                result.get("commands", [])
-            )
-            result["commands"] = safe_commands
-            result.setdefault("warnings", []).extend(warnings)
-        except json.JSONDecodeError:
-            result = {
-                "commands": [],
-                "explanation": response,
-                "warnings": ["LLM输出格式异常，请重试"],
-            }
+        # 尝试解析JSON，失败时重试一次
+        result = None
+        for attempt in range(2):
+            try:
+                cleaned = strip_markdown_json(response)
+                result = json.loads(cleaned)
+                safe_commands, warnings = self._filter_dangerous_commands(
+                    result.get("commands", [])
+                )
+                result["commands"] = safe_commands
+                result.setdefault("warnings", []).extend(warnings)
+                break
+            except json.JSONDecodeError:
+                if attempt == 0:
+                    # 重试：用更简单的prompt
+                    retry_prompt = f"将以下需求转为VRP CLI命令，只返回JSON数组格式的commands:\n{natural_language}"
+                    response = await self.provider.generate(retry_prompt, system="你只返回JSON，不返回其他内容。")
+                else:
+                    result = {
+                        "commands": [],
+                        "explanation": f"LLM输出格式异常，请重试。原始响应: {response[:200]}",
+                        "warnings": ["LLM输出格式异常，请重试"],
+                    }
 
         await self._log_request(
             "generate_cli",
