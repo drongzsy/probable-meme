@@ -107,11 +107,15 @@ interface LayoutNode {
 
 // 设备层次映射（基于eNSP实际拓扑）
 const DEVICE_LAYERS: Record<string, number> = {
+  // 骨干层
   'BB-1': 0, 'BB-2': 0,
-  'PB-1': 1, 'PB-2': 1, 'C-1': 1, 'C-2': 1,
-  'A_MB_1': 2, 'A_MB_2': 2, 'B_MB_1': 2, 'B_MB_2': 2,
-  'PC-1': 2, 'PC-2': 2, 'VPN_RR-1': 2, 'VPN_RR-2': 2,
-  'A-BRAS': 3, 'B-BRAS': 3, 'S-11': 3, 'S-12': 3,
+  // 汇聚层
+  'PB-1': 1, 'PB-2': 1, 'C-1': 1, 'C-2': 1, 'S-1': 1,
+  // 接入层
+  'S-2': 2, 'S-3': 2, 'S-11': 2, 'S-12': 2, 'VPN_RR-1': 2, 'VPN_RR-2': 2,
+  // 边缘层
+  'A_MB_1': 3, 'A_MB_2': 3, 'B_MB_1': 3, 'B_MB_2': 3,
+  'A-BRAS': 3, 'B-BRAS': 3, 'PC-1': 3, 'PC-2': 3,
 }
 
 // 层名称
@@ -188,9 +192,9 @@ function computeHierarchicalLayout(
   // 层内排序（按名称字母序，但保持对称性）
   const layerOrder: Record<number, string[]> = {
     0: ['BB-1', 'BB-2'],
-    1: ['PB-1', 'C-1', 'C-2', 'PB-2'],
-    2: ['A_MB_1', 'B_MB_1', 'PC-1', 'VPN_RR-1', 'VPN_RR-2', 'PC-2', 'B_MB_2', 'A_MB_2'],
-    3: ['A-BRAS', 'S-12', 'S-11', 'B-BRAS'],
+    1: ['PB-1', 'C-1', 'S-1', 'C-2', 'PB-2'],
+    2: ['VPN_RR-1', 'S-2', 'S-3', 'S-11', 'S-12', 'VPN_RR-2'],
+    3: ['A_MB_1', 'B_MB_1', 'A-BRAS', 'PC-1', 'PC-2', 'B-BRAS', 'B_MB_2', 'A_MB_2'],
   }
 
   Object.keys(layers).forEach(layerStr => {
