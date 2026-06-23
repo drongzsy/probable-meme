@@ -113,8 +113,10 @@ const handleCLI = async () => {
   cliLoading.value = true
   try {
     cliResult.value = await generateCLI({ natural_language: cliInput.value })
-  } catch {
-    cliResult.value = { commands: [], explanation: '生成失败，请稍后重试', warnings: [] }
+  } catch (e: any) {
+    console.error('CLI生成失败:', e)
+    const msg = e?.response?.data?.detail || e?.message || '生成失败，请稍后重试'
+    cliResult.value = { commands: [], explanation: msg, warnings: [] }
   } finally {
     cliLoading.value = false
   }

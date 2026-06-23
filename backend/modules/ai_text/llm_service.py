@@ -161,13 +161,14 @@ class LLMService:
 需求: {natural_language}
 设备型号: {device_model or '通用'}
 
-严格按以下JSON格式返回，不要添加任何其他内容：
-{{"commands": ["命令1", "命令2"], "explanation": "简要解释", "warnings": ["警告1"]}}
+严格按以下JSON格式返回（必须包含commands、explanation、warnings三个字段）：
+{{"commands": ["命令1", "命令2"], "explanation": "简要解释生成的命令", "warnings": ["警告1"]}}
 
 注意：
 1. 只返回JSON，不要包含markdown代码块
 2. commands数组中的每个元素是一条完整的CLI命令
-3. 如果需求包含多个操作，按顺序生成所有命令"""
+3. explanation字段必须存在，简要说明生成了什么命令
+4. 如果需求包含多个操作，按顺序生成所有命令"""
 
         start = time.time()
         response = await self.provider.generate(prompt, system=self.SYSTEM_PROMPT)
@@ -183,6 +184,8 @@ class LLMService:
                 )
                 result["commands"] = safe_commands
                 result.setdefault("warnings", []).extend(warnings)
+                # 确保explanation字段存在
+                result.setdefault("explanation", "命令已生成")
                 break
             except json.JSONDecodeError:
                 if attempt == 0:
