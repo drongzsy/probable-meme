@@ -180,12 +180,24 @@ class SSHProxySession:
             self._running = False
 
     async def stop(self):
-        """停止会话"""
+        """停止会话 - 确保SSH连接完全关闭"""
         self._running = False
-        if self._channel:
-            self._channel.close()
-        if self._ssh_client:
-            self._ssh_client.close()
-        if self.session_logger:
-            self.session_logger.close()
+        try:
+            if self._channel and not self._channel.closed:
+                self._channel.close()
+        except Exception as e:
+            logger.debug("channel_close_error", error=str(e))
+        try:
+            if self._ssh_client:
+                transport = self._ssh_client.get_transport()
+                if transport and transport.is_active():
+                    transport.close()
+                self._ssh_client.close()
+        except Exception as e:
+            logger.debug("ssh_close_error", error=str(e))
+        try:
+            if self.session_logger:
+                self.session_logger.close()
+        except Exception:
+            pass
         logger.info("webssh_session_stopped", device_ip=self.device_ip)
