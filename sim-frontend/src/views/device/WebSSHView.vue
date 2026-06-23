@@ -100,7 +100,7 @@ const connect = () => {
   // WebSSH直接连接后端8000端口（绕过Vite代理，避免WebSocket转发问题）
   const wsProtocol = window.location.protocol === 'https:' ? 'wss' : 'ws'
   const wsHost = window.location.hostname + ':8000'
-  ws = new WebSocket(`${wsProtocol}://${wsHost}/api/v1/ws/ssh/${selectedDeviceId.value}?token=${encodeURIComponent(token || '')}`)
+  ws = new WebSocket(`${wsProtocol}://${wsHost}/api/v1/ws/ssh/${selectedDeviceId.value}`, [token || ''])
 
   ws.onopen = () => {
     connected.value = true

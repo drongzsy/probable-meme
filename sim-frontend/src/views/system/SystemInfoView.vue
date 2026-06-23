@@ -8,7 +8,7 @@
             <el-descriptions-item label="应用名称">{{ info.app_name }}</el-descriptions-item>
             <el-descriptions-item label="版本">{{ info.app_version }}</el-descriptions-item>
             <el-descriptions-item label="Python版本">{{ info.python_version }}</el-descriptions-item>
-            <el-descriptions-item label="运行时间">{{ formatUptime(info.uptime_seconds) }}</el-descriptions-item>
+            <el-descriptions-item label="运行时间">{{ formatUptime(info.uptime_seconds as number) }}</el-descriptions-item>
             <el-descriptions-item label="日志级别">{{ info.log_level }}</el-descriptions-item>
           </el-descriptions>
         </el-card>

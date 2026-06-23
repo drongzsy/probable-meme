@@ -1,7 +1,7 @@
 """设备管理模块数据模型"""
 from sqlalchemy import Column, Integer, String, Boolean, DateTime, Text, Float, ForeignKey, Enum as SAEnum, Index
 from sqlalchemy.orm import relationship
-from datetime import datetime
+from datetime import datetime, timezone
 import enum
 from core.database import Base
 
@@ -56,8 +56,8 @@ class Topology(Base):
     owner_id = Column(Integer, ForeignKey("user.id"), nullable=True)
     device_count = Column(Integer, default=0)
     status = Column(String(16), default="active")
-    created_at = Column(DateTime, default=datetime.utcnow)
-    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
+    updated_at = Column(DateTime, default=lambda: datetime.now(timezone.utc), onupdate=lambda: datetime.now(timezone.utc))
 
     devices = relationship("Device", back_populates="topology")
     links = relationship("TopologyLink", back_populates="topology", foreign_keys="TopologyLink.topology_id")
@@ -93,14 +93,14 @@ class Device(Base):
     notes = Column(Text, nullable=True)
     tags = Column(String(512), nullable=True)
 
-    created_at = Column(DateTime, default=datetime.utcnow)
-    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
+    updated_at = Column(DateTime, default=lambda: datetime.now(timezone.utc), onupdate=lambda: datetime.now(timezone.utc))
 
     topology = relationship("Topology", back_populates="devices")
-    config_versions = relationship("ConfigVersion", back_populates="device", lazy="selectin")
-    deploy_tasks = relationship("DeployTask", back_populates="device", lazy="selectin")
-    metric_records = relationship("MetricRecord", back_populates="device", lazy="selectin")
-    alarms = relationship("Alarm", back_populates="device", lazy="selectin")
+    config_versions = relationship("ConfigVersion", back_populates="device", lazy="noload")
+    deploy_tasks = relationship("DeployTask", back_populates="device", lazy="noload")
+    metric_records = relationship("MetricRecord", back_populates="device", lazy="noload")
+    alarms = relationship("Alarm", back_populates="device", lazy="noload")
 
 
 class TopologyLink(Base):
@@ -117,8 +117,8 @@ class TopologyLink(Base):
     bandwidth = Column(String(32), nullable=True)
     status = Column(String(16), default="up")
     discovery_source = Column(String(32), nullable=True)
-    created_at = Column(DateTime, default=datetime.utcnow)
-    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
+    updated_at = Column(DateTime, default=lambda: datetime.now(timezone.utc), onupdate=lambda: datetime.now(timezone.utc))
 
     topology = relationship("Topology", back_populates="links")
     source_device = relationship("Device", foreign_keys=[source_device_id])

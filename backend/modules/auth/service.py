@@ -1,5 +1,5 @@
 """认证模块服务"""
-from datetime import datetime
+from datetime import datetime, timezone
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from core.security import hash_password, verify_password, create_access_token
@@ -19,7 +19,7 @@ class AuthService:
         if not user.is_active:
             raise ValueError("账号已被禁用")
 
-        user.last_login_at = datetime.utcnow()
+        user.last_login_at = datetime.now(timezone.utc)
         await db.commit()
         await db.refresh(user)
 

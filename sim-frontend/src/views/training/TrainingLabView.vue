@@ -122,15 +122,15 @@
         </el-descriptions>
 
         <!-- 评分详情 -->
-        <div v-if="currentSession.score_detail" style="margin-top: 16px">
+        <div v-if="currentSession?.score_detail" style="margin-top: 16px">
           <h4>评分详情</h4>
-          <el-progress :percentage="currentSession.score_detail.operation_score" :format="() => currentSession.score_detail.operation_score + '分'" status="success" style="margin-bottom: 8px">
+          <el-progress :percentage="currentSession.score_detail.operation_score" :format="() => currentSession!.score_detail!.operation_score + '分'" status="success" style="margin-bottom: 8px">
             <span>操作规范 (60%)</span>
           </el-progress>
-          <el-progress :percentage="currentSession.score_detail.fault_score" :format="() => currentSession.score_detail.fault_score + '分'" status="warning" style="margin-bottom: 8px">
+          <el-progress :percentage="currentSession.score_detail.fault_score" :format="() => currentSession!.score_detail!.fault_score + '分'" status="warning" style="margin-bottom: 8px">
             <span>故障排除 (30%)</span>
           </el-progress>
-          <el-progress :percentage="currentSession.score_detail.time_score" :format="() => currentSession.score_detail.time_score + '分'" status="primary">
+          <el-progress :percentage="currentSession.score_detail.time_score" :format="() => currentSession!.score_detail!.time_score + '分'" status="primary">
             <span>用时效率 (10%)</span>
           </el-progress>
         </div>

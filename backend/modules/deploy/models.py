@@ -1,7 +1,7 @@
 """配置下发模块数据模型"""
 from sqlalchemy import Column, Integer, String, Boolean, DateTime, Text, ForeignKey, Enum as SAEnum, Index, JSON
 from sqlalchemy.orm import relationship
-from datetime import datetime
+from datetime import datetime, timezone
 import enum
 from core.database import Base
 
@@ -50,8 +50,8 @@ class DeployTask(Base):
     operator_id = Column(Integer, ForeignKey("user.id"), nullable=False)
     started_at = Column(DateTime, nullable=True)
     completed_at = Column(DateTime, nullable=True)
-    created_at = Column(DateTime, default=datetime.utcnow)
-    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
+    updated_at = Column(DateTime, default=lambda: datetime.now(timezone.utc), onupdate=lambda: datetime.now(timezone.utc))
 
     device = relationship("Device", back_populates="deploy_tasks")
     template = relationship("ConfigTemplate")
@@ -69,8 +69,8 @@ class ConfigTemplate(Base):
     category = Column(String(64), nullable=True)
     is_active = Column(Boolean, default=True)
     created_by = Column(Integer, ForeignKey("user.id"), nullable=False)
-    created_at = Column(DateTime, default=datetime.utcnow)
-    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
+    updated_at = Column(DateTime, default=lambda: datetime.now(timezone.utc), onupdate=lambda: datetime.now(timezone.utc))
 
 
 class ConfigVersion(Base):
@@ -86,6 +86,6 @@ class ConfigVersion(Base):
     config_snapshot = Column(Text, nullable=False)
     change_description = Column(Text, nullable=True)
     created_by = Column(Integer, ForeignKey("user.id"), nullable=False)
-    created_at = Column(DateTime, default=datetime.utcnow)
+    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
 
     device = relationship("Device", back_populates="config_versions")

@@ -3,6 +3,17 @@ import re
 from typing import List, Dict, Optional
 
 
+def normalize_interface_name(name: str) -> str:
+    """
+    规范化接口名称，将完整名称转换为缩写格式。
+    例如：GigabitEthernet3/0/0 -> GE3/0/0
+         GigabitEthernet0/0/0 -> GE0/0/0
+    """
+    name = re.sub(r'^GigabitEthernet', 'GE', name, flags=re.IGNORECASE)
+    name = re.sub(r'^FastEthernet', 'FE', name, flags=re.IGNORECASE)
+    return name
+
+
 def parse_lldp_neighbor_brief(output: str) -> List[Dict[str, str]]:
     """
     Parse 'display lldp neighbor brief' output from Huawei VRP devices.
@@ -34,9 +45,9 @@ def parse_lldp_neighbor_brief(output: str) -> List[Dict[str, str]]:
             continue
         parts = line.split()
         if len(parts) >= 3:
-            local_intf = parts[0]
+            local_intf = normalize_interface_name(parts[0])
             neighbor_dev = parts[1]
-            neighbor_intf = parts[2]
+            neighbor_intf = normalize_interface_name(parts[2])
             neighbors.append({
                 "local_interface": local_intf,
                 "neighbor_device": neighbor_dev,

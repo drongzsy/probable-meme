@@ -1,7 +1,7 @@
 """设备管理模块服务"""
 import asyncio
 import socket
-from datetime import datetime
+from datetime import datetime, timezone
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from core.security import credential_encryptor
@@ -71,11 +71,13 @@ class DeviceService:
         result = await db.execute(query)
         return list(result.scalars().all())
 
+    _UPDATABLE_FIELDS = {"hostname", "mgmt_ip", "ssh_port", "device_type", "vendor", "model", "vrp_version", "network_role", "notes", "tags"}
+
     @staticmethod
     async def update_device(db: AsyncSession, device_id: int, data: dict) -> Device:
         device = await DeviceService.get_device(db, device_id)
         for key, value in data.items():
-            if value is not None and hasattr(device, key):
+            if value is not None and key in DeviceService._UPDATABLE_FIELDS:
                 setattr(device, key, value)
         await db.commit()
         await db.refresh(device)
@@ -93,9 +95,9 @@ class DeviceService:
         if not validate_status_transition(device.status, new_status):
             raise ValueError(f"非法状态流转: {device.status.value} -> {new_status.value}")
         device.status = new_status
-        device.status_changed_at = datetime.utcnow()
+        device.status_changed_at = datetime.now(timezone.utc)
         if new_status == DeviceStatus.ONLINE:
-            device.last_seen_at = datetime.utcnow()
+            device.last_seen_at = datetime.now(timezone.utc)
         await db.commit()
         await db.refresh(device)
         return device
@@ -133,9 +135,9 @@ class DeviceService:
         old_status = device.status
         if old_status != new_status:
             device.status = new_status
-            device.status_changed_at = datetime.utcnow()
+            device.status_changed_at = datetime.now(timezone.utc)
             if new_status == DeviceStatus.ONLINE:
-                device.last_seen_at = datetime.utcnow()
+                device.last_seen_at = datetime.now(timezone.utc)
             await db.commit()
 
         logger.info("device_health_check", device_id=device_id, hostname=device.hostname, old=old_status.value, new=new_status.value)

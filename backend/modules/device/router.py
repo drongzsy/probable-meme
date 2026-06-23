@@ -5,7 +5,7 @@ from typing import Optional
 from core.database import get_async_session
 from core.dependencies import get_current_user
 from modules.device.service import DeviceService, TopologyService
-from modules.device.schemas import DeviceCreate, DeviceUpdate, DeviceResponse, TopologyCreate, TopologyResponse, TopologyLinkResponse
+from modules.device.schemas import DeviceCreate, DeviceUpdate, DeviceResponse, TopologyCreate, TopologyResponse, TopologyLinkResponse, TopologyLinkCreate
 from modules.device.models import DeviceStatus
 
 router = APIRouter(tags=["设备管理"])
@@ -69,6 +69,8 @@ async def delete_device(device_id: int, db: AsyncSession = Depends(get_async_ses
 
 @router.put("/devices/{device_id}/status")
 async def update_device_status(device_id: int, status: str, db: AsyncSession = Depends(get_async_session), current_user: dict = Depends(get_current_user)):
+    if current_user["role"] != "admin":
+        raise HTTPException(status_code=403, detail="需要管理员权限")
     try:
         return await DeviceService.update_device_status(db, device_id, DeviceStatus(status))
     except ValueError as e:
@@ -126,14 +128,14 @@ async def discover_topology_links(topology_id: int, db: AsyncSession = Depends(g
 
 
 @router.post("/topologies/{topology_id}/links")
-async def create_topology_link(topology_id: int, data: dict, db: AsyncSession = Depends(get_async_session), current_user: dict = Depends(get_current_user)):
+async def create_topology_link(topology_id: int, data: TopologyLinkCreate, db: AsyncSession = Depends(get_async_session), current_user: dict = Depends(get_current_user)):
     """创建拓扑链路"""
     try:
         link = await TopologyService.add_link(
             db, topology_id,
-            data["source_device_id"], data["source_interface"],
-            data["target_device_id"], data["target_interface"],
-            data.get("discovery_source", "manual")
+            data.source_device_id, data.source_interface,
+            data.target_device_id, data.target_interface,
+            data.discovery_source
         )
         return {
             "id": link.id,
@@ -144,7 +146,7 @@ async def create_topology_link(topology_id: int, data: dict, db: AsyncSession = 
             "link_type": link.link_type,
             "status": link.status
         }
-    except Exception as e:
+    except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
 
 

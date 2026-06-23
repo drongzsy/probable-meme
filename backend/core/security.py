@@ -1,12 +1,19 @@
 """JWT签发/校验、密码哈希、凭证加密"""
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 import bcrypt
 from jose import jwt, JWTError
-from fastapi import Depends, HTTPException
-from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
+from fastapi import HTTPException
 from core.config import get_settings
 
-security = HTTPBearer()
+logger = None  # lazy init to avoid circular import
+
+
+def _get_logger():
+    global logger
+    if logger is None:
+        from core.logger import get_logger
+        logger = get_logger("security")
+    return logger
 
 
 def hash_password(password: str) -> str:
@@ -16,14 +23,15 @@ def hash_password(password: str) -> str:
 def verify_password(plain: str, hashed: str) -> bool:
     try:
         return bcrypt.checkpw(plain.encode('utf-8'), hashed.encode('utf-8'))
-    except Exception:
+    except (ValueError, TypeError):
         return False
 
 
 def create_access_token(user_id: int, username: str, role: str) -> str:
     settings = get_settings()
-    expire = datetime.utcnow() + timedelta(minutes=settings.jwt_expire_minutes)
-    payload = {"sub": str(user_id), "username": username, "role": role, "exp": expire, "iat": datetime.utcnow()}
+    now = datetime.now(timezone.utc)
+    expire = now + timedelta(minutes=settings.jwt_expire_minutes)
+    payload = {"sub": str(user_id), "username": username, "role": role, "exp": expire, "iat": now}
     return jwt.encode(payload, settings.jwt_secret_key, algorithm=settings.jwt_algorithm)
 
 
@@ -37,13 +45,25 @@ def decode_access_token(token: str) -> dict:
 
 class CredentialEncryptor:
     """设备凭证Fernet加密器"""
+    _instance = None
+    _initialized = False
+
+    def __new__(cls):
+        if cls._instance is None:
+            cls._instance = super().__new__(cls)
+        return cls._instance
+
     def __init__(self):
+        if self._initialized:
+            return
         settings = get_settings()
         if settings.fernet_key:
             from cryptography.fernet import Fernet
             self._fernet = Fernet(settings.fernet_key.encode())
         else:
             self._fernet = None
+            _get_logger().warning("FERNET_KEY未配置，设备密码将以明文存储")
+        self._initialized = True
 
     def encrypt(self, plaintext: str) -> str:
         if self._fernet is None:
@@ -57,15 +77,3 @@ class CredentialEncryptor:
 
 
 credential_encryptor = CredentialEncryptor()
-
-
-async def get_current_user(credentials: HTTPAuthorizationCredentials = Depends(security)) -> dict:
-    return decode_access_token(credentials.credentials)
-
-
-def require_role(*roles: str):
-    async def role_checker(current_user: dict = Depends(get_current_user)):
-        if current_user.get("role") not in roles:
-            raise HTTPException(status_code=403, detail="权限不足")
-        return current_user
-    return role_checker

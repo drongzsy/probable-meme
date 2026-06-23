@@ -1,7 +1,7 @@
 """监控模块数据模型"""
 from sqlalchemy import Column, Integer, String, Float, DateTime, Text, ForeignKey, Enum as SAEnum, Index, BigInteger
 from sqlalchemy.orm import relationship
-from datetime import datetime
+from datetime import datetime, timezone
 import enum
 from core.database import Base
 
@@ -42,7 +42,7 @@ class MetricRecord(Base):
     metric_name = Column(String(128), nullable=True)
     value = Column(Float, nullable=False)
     unit = Column(String(32), nullable=True)
-    collected_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+    collected_at = Column(DateTime, nullable=False, default=lambda: datetime.now(timezone.utc))
 
     device = relationship("Device", back_populates="metric_records")
 
@@ -65,7 +65,7 @@ class MetricAggregated(Base):
     avg_value = Column(Float, nullable=False)
     sample_count = Column(Integer, nullable=False)
     unit = Column(String(32), nullable=True)
-    created_at = Column(DateTime, default=datetime.utcnow)
+    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
 
 
 class Alarm(Base):
@@ -83,11 +83,11 @@ class Alarm(Base):
     metric_value = Column(Float, nullable=True)
     threshold = Column(Float, nullable=True)
     status = Column(SAEnum(AlarmStatus, values_callable=lambda x: [e.value for e in x]), default=AlarmStatus.FIRED, nullable=False)
-    fired_at = Column(DateTime, default=datetime.utcnow)
+    fired_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
     acknowledged_at = Column(DateTime, nullable=True)
     resolved_at = Column(DateTime, nullable=True)
     closed_at = Column(DateTime, nullable=True)
-    created_at = Column(DateTime, default=datetime.utcnow)
-    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
+    updated_at = Column(DateTime, default=lambda: datetime.now(timezone.utc), onupdate=lambda: datetime.now(timezone.utc))
 
     device = relationship("Device", back_populates="alarms")

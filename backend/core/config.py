@@ -85,6 +85,9 @@ class Settings(BaseSettings):
     rag_jwt_token: str = ""
     rag_default_kb_id: str = "1"
 
+    # CORS
+    cors_origins: str = "http://localhost:5173,http://localhost:3000,http://127.0.0.1:5173"
+
     # 日志
     log_level: str = "INFO"
     log_dir: str = "logs"

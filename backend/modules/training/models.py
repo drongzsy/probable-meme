@@ -1,7 +1,7 @@
 """实训模块数据模型"""
 from sqlalchemy import Column, Integer, String, Float, DateTime, Text, Boolean, ForeignKey, Enum as SAEnum, Index, JSON
 from sqlalchemy.orm import relationship
-from datetime import datetime
+from datetime import datetime, timezone
 import enum
 from core.database import Base
 
@@ -37,8 +37,8 @@ class TrainingLab(Base):
     scoring_rules = Column(JSON, nullable=True)
     time_limit_minutes = Column(Integer, default=60)
     is_sandbox = Column(Boolean, default=False, nullable=False)
-    created_at = Column(DateTime, default=datetime.utcnow)
-    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
+    updated_at = Column(DateTime, default=lambda: datetime.now(timezone.utc), onupdate=lambda: datetime.now(timezone.utc))
 
     topology = relationship("Topology")
     sessions = relationship("TrainingSession", back_populates="lab")
@@ -60,7 +60,7 @@ class TrainingSession(Base):
     passed = Column(Boolean, nullable=True)
     command_log = Column(Text, nullable=True)
     status = Column(String(16), default="pending")
-    created_at = Column(DateTime, default=datetime.utcnow)
+    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
 
     lab = relationship("TrainingLab", back_populates="sessions")
     faults = relationship("FaultInjection", back_populates="session")
@@ -77,7 +77,7 @@ class FaultInjection(Base):
     fault_config = Column(JSON, nullable=True)
     injected_commands = Column(Text, nullable=True)
     rollback_commands = Column(Text, nullable=True)
-    injected_at = Column(DateTime, default=datetime.utcnow)
+    injected_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
     resolved_at = Column(DateTime, nullable=True)
     resolved_correctly = Column(Boolean, nullable=True)
 
@@ -92,7 +92,7 @@ class OperationLog(Base):
     id = Column(Integer, primary_key=True, autoincrement=True)
     session_id = Column(Integer, ForeignKey("training_session.id"), nullable=False)
     lab_id = Column(Integer, ForeignKey("training_lab.id"), nullable=False)
-    timestamp = Column(DateTime, default=datetime.utcnow, nullable=False)
+    timestamp = Column(DateTime, default=lambda: datetime.now(timezone.utc), nullable=False)
     action = Column(String(64), nullable=False)
     target_device = Column(String(128), nullable=True)
     command = Column(Text, nullable=True)

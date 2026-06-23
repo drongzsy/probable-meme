@@ -117,7 +117,9 @@ CREATE TABLE IF NOT EXISTS device_group (
     FOREIGN KEY (parent_id) REFERENCES device_group(id)
 ) ENGINE=InnoDB;
 
--- 插入默认管理员
+-- 插入默认管理员（密码通过环境变量ADMIN_PASSWORD在首次启动时设置）
+-- 使用一个明确的占位hash，首次启动时通过API或启动脚本更新密码
+-- 注意：此hash无法通过bcrypt验证，必须在首次启动后通过POST /api/v1/auth/setup设置密码
 INSERT INTO user (username, hashed_password, display_name, role) VALUES
-('admin', '$2b$12$iC6fwON7YZ3XZkKDi7.cKOoQLbBjZ12HR5g4k/tCykv2rjLT3Widi', '系统管理员', 'admin')
+('admin', '$2b$04$placeholder_need_password_setup', '系统管理员', 'admin')
 ON DUPLICATE KEY UPDATE username=username;
