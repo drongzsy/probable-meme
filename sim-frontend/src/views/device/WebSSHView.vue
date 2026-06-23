@@ -90,7 +90,13 @@ const initTerminal = () => {
 }
 
 const connect = () => {
-  if (!selectedDeviceId.value) return
+  if (!selectedDeviceId.value || connected.value) return
+
+  // 先关闭旧连接
+  if (ws) {
+    ws.close()
+    ws = null
+  }
 
   // 初始化终端
   if (!terminal) {
@@ -98,7 +104,6 @@ const connect = () => {
   }
 
   const token = localStorage.getItem('token')
-  // WebSSH直接连接后端8000端口（绕过Vite代理，避免WebSocket转发问题）
   const wsProtocol = window.location.protocol === 'https:' ? 'wss' : 'ws'
   const wsHost = window.location.hostname + ':8000'
   ws = new WebSocket(`${wsProtocol}://${wsHost}/api/v1/ws/ssh/${selectedDeviceId.value}?token=${encodeURIComponent(token || '')}`)
@@ -127,11 +132,11 @@ const connect = () => {
     } catch {}
   }
 
-  ws.onclose = () => {
+  ws.onclose = (event) => {
     connected.value = false
     sshReady.value = false
-    if (terminal) {
-      terminal.writeln('\n连接已断开')
+    if (terminal && event.code !== 1000) {
+      terminal.writeln('\x1b[33m连接已断开\x1b[0m')
     }
   }
 
