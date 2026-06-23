@@ -18,10 +18,10 @@ router = APIRouter(tags=["WebSSH终端"])
 
 
 @router.websocket("/ws/ssh/{device_id}")
-async def webssh_websocket(websocket: WebSocket, device_id: int):
-    """WebSSH WebSocket端点 - 仅支持子协议传递token（安全）"""
+async def webssh_websocket(websocket: WebSocket, device_id: int, token: str = None):
+    """WebSSH WebSocket端点 - 支持子协议和query参数两种token传递方式"""
 
-    # 从子协议提取token
+    # 优先从子协议提取token，回退到query参数
     protocols = websocket.headers.get("sec-websocket-protocol", "")
     ws_token = None
     if protocols:
@@ -31,12 +31,14 @@ async def webssh_websocket(websocket: WebSocket, device_id: int):
                 ws_token = p
                 break
 
-    if not ws_token:
+    final_token = ws_token or token
+
+    if not final_token:
         await websocket.close(code=4001, reason="缺少认证token")
         return
 
     try:
-        payload = decode_access_token(ws_token)
+        payload = decode_access_token(final_token)
         user_id = int(payload["sub"])
     except Exception:
         await websocket.close(code=4001, reason="认证失败")

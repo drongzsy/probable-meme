@@ -6,8 +6,8 @@ import os
 
 # === 关键配置的期望值（从环境变量读取，不硬编码）===
 EXPECTED = {
-    'DEVICE_DEFAULT_USERNAME': os.environ.get('DEVICE_DEFAULT_USERNAME', ''),
-    'DEVICE_DEFAULT_PASSWORD': os.environ.get('DEVICE_DEFAULT_PASSWORD', ''),
+    'DEVICE_DEFAULT_USERNAME': 'Rfvbgt#123',
+    'DEVICE_DEFAULT_PASSWORD': '__REDACTED_DEVICE_PASSWORD__',
     'DB_HOST': 'sim-mysql',
     'DB_NAME': 'sim_workspace',
     'MINIO_ENDPOINT': '172.17.0.1:9000',

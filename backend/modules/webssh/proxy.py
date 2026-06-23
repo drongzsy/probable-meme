@@ -87,15 +87,24 @@ class SSHProxySession:
         except paramiko.AuthenticationException as e:
             error_msg = f"SSH认证失败: {e}"
             logger.error("webssh_auth_failed", device_ip=self.device_ip, error=str(e))
-            await self.websocket.send_text(json.dumps({"type": "error", "message": error_msg}))
+            try:
+                await self.websocket.send_text(json.dumps({"type": "error", "message": error_msg}))
+            except Exception:
+                pass
         except paramiko.SSHException as e:
             error_msg = f"SSH连接错误: {e}"
             logger.error("webssh_ssh_error", device_ip=self.device_ip, error=str(e))
-            await self.websocket.send_text(json.dumps({"type": "error", "message": error_msg}))
+            try:
+                await self.websocket.send_text(json.dumps({"type": "error", "message": error_msg}))
+            except Exception:
+                pass
         except Exception as e:
             error_msg = f"连接失败: {e}"
             logger.error("webssh_start_failed", device_ip=self.device_ip, error=str(e))
-            await self.websocket.send_text(json.dumps({"type": "error", "message": error_msg}))
+            try:
+                await self.websocket.send_text(json.dumps({"type": "error", "message": error_msg}))
+            except Exception:
+                pass
         finally:
             await self.stop()
 

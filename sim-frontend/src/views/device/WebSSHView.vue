@@ -25,6 +25,7 @@ const route = useRoute()
 const devices = ref<any[]>([])
 const selectedDeviceId = ref<number | null>(null)
 const connected = ref(false)
+const sshReady = ref(false)
 const terminalEl = ref<HTMLElement>()
 let ws: WebSocket | null = null
 let terminal: Terminal | null = null
@@ -80,9 +81,9 @@ const initTerminal = () => {
   })
   resizeObserver.observe(terminalEl.value)
 
-  // 终端输入 → WebSocket
+  // 终端输入 → WebSocket（仅在SSH就绪后允许）
   terminal.onData((data: string) => {
-    if (ws && connected.value) {
+    if (ws && connected.value && sshReady.value) {
       ws.send(JSON.stringify({ type: 'input', data }))
     }
   })
@@ -104,8 +105,9 @@ const connect = () => {
 
   ws.onopen = () => {
     connected.value = true
+    sshReady.value = false
     if (terminal) {
-      terminal.writeln('已连接到设备')
+      terminal.writeln('正在连接设备，请稍候...')
     }
   }
 
@@ -116,14 +118,18 @@ const connect = () => {
         terminal.write(msg.data)
       } else if (msg.type === 'error' && terminal) {
         terminal.writeln(`\x1b[31m${msg.message}\x1b[0m`)
+        sshReady.value = false
       } else if (msg.type === 'connected' && terminal) {
+        sshReady.value = true
         terminal.writeln(msg.message)
+        terminal.writeln('\x1b[32mSSH已就绪，可以输入命令\x1b[0m')
       }
     } catch {}
   }
 
   ws.onclose = () => {
     connected.value = false
+    sshReady.value = false
     if (terminal) {
       terminal.writeln('\n连接已断开')
     }
@@ -131,6 +137,7 @@ const connect = () => {
 
   ws.onerror = () => {
     connected.value = false
+    sshReady.value = false
     if (terminal) {
       terminal.writeln('\x1b[31m连接错误\x1b[0m')
     }

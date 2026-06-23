@@ -167,7 +167,7 @@ async def bulk_import_topology_links(topology_id: int, db: AsyncSession = Depend
     result = await db.execute(select(Device).where(Device.topology_id == topology_id))
     devices = {d.hostname: d.id for d in result.scalars().all()}
 
-    # 预定义的互联关系
+    # 预定义的互联关系（原始27条）
     links_data = [
         ("BB-1", "GE3/0/0", "BB-2", "GE3/0/0"),
         ("BB-1", "GE3/0/1", "PB-1", "GE3/0/1"),
@@ -214,3 +214,70 @@ async def bulk_import_topology_links(topology_id: int, db: AsyncSession = Depend
             errors.append(f"{src_name}<->{tgt_name}: {str(e)}")
 
     return {"imported": imported, "errors": errors}
+
+
+@router.delete("/topologies/{topology_id}/links")
+async def delete_all_topology_links(topology_id: int, db: AsyncSession = Depends(get_async_session), current_user: dict = Depends(get_current_user)):
+    """清空拓扑所有链路"""
+    if current_user["role"] not in ["admin"]:
+        raise HTTPException(status_code=403, detail="需要管理员权限")
+    from sqlalchemy import delete
+    from modules.device.models import TopologyLink
+    result = await db.execute(delete(TopologyLink).where(TopologyLink.topology_id == topology_id))
+    await db.commit()
+    return {"deleted": result.rowcount}
+
+
+@router.post("/topologies/{topology_id}/links/lldp-import")
+async def lldp_import_links(topology_id: int, links: list[dict], db: AsyncSession = Depends(get_async_session), current_user: dict = Depends(get_current_user)):
+    """从LLDP扫描结果导入链路（接受动态数据）"""
+    if current_user["role"] not in ["admin"]:
+        raise HTTPException(status_code=403, detail="需要管理员权限")
+
+    # 获取设备映射
+    from sqlalchemy import select
+    from modules.device.models import Device
+    result = await db.execute(select(Device).where(Device.topology_id == topology_id))
+    devices = {d.hostname: d.id for d in result.scalars().all()}
+
+    # 获取已有链路（去重）
+    existing = await TopologyService.get_links(db, topology_id)
+    existing_keys = set()
+    for l in existing:
+        key1 = "%d:%s-%d:%s" % (l.source_device_id, l.source_interface, l.target_device_id, l.target_interface)
+        key2 = "%d:%s-%d:%s" % (l.target_device_id, l.target_interface, l.source_device_id, l.source_interface)
+        existing_keys.add(key1)
+        existing_keys.add(key2)
+
+    imported = 0
+    skipped = 0
+    errors = []
+    for link in links:
+        src_name = link.get("src") or link.get("source_device")
+        src_intf = link.get("src_intf") or link.get("source_interface")
+        tgt_name = link.get("dst") or link.get("target_device")
+        tgt_intf = link.get("dst_intf") or link.get("target_interface")
+
+        if src_name not in devices:
+            errors.append("设备不存在: %s" % src_name)
+            continue
+        if tgt_name not in devices:
+            errors.append("设备不存在: %s" % tgt_name)
+            continue
+
+        src_id = devices[src_name]
+        tgt_id = devices[tgt_name]
+        key1 = "%d:%s-%d:%s" % (src_id, src_intf, tgt_id, tgt_intf)
+        key2 = "%d:%s-%d:%s" % (tgt_id, tgt_intf, src_id, src_intf)
+        if key1 in existing_keys or key2 in existing_keys:
+            skipped += 1
+            continue
+
+        try:
+            await TopologyService.add_link(db, topology_id, src_id, src_intf, tgt_id, tgt_intf, "lldp")
+            imported += 1
+            existing_keys.add(key1)
+        except Exception as e:
+            errors.append("%s<->%s: %s" % (src_name, tgt_name, str(e)))
+
+    return {"imported": imported, "skipped": skipped, "errors": errors}
