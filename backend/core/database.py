@@ -32,7 +32,14 @@ async def init_db():
     settings = get_settings()
     encoded_password = quote_plus(settings.db_password)
     url = f"mysql+aiomysql://{settings.db_user}:{encoded_password}@{settings.db_host}:{settings.db_port}/{settings.db_name}"
-    _engine = create_async_engine(url, pool_size=settings.db_pool_size, max_overflow=settings.db_max_overflow, echo=settings.debug)
+    _engine = create_async_engine(
+        url,
+        pool_size=settings.db_pool_size,
+        max_overflow=settings.db_max_overflow,
+        pool_pre_ping=True,
+        pool_recycle=settings.db_pool_recycle,
+        echo=settings.debug,
+    )
     _session_factory = async_sessionmaker(_engine, class_=AsyncSession, expire_on_commit=False)
     return _engine, _session_factory
 

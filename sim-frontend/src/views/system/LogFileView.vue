@@ -32,7 +32,7 @@
 
 <script setup lang="ts">
 import { ref, onMounted } from 'vue'
-import { ElMessage } from 'element-plus'
+import { ElMessage } from 'element-plus/es/components/message/index'
 import { listLogFiles, readLogFile } from '@/api/system'
 
 interface LogFile { filename: string; size_bytes: number; last_modified: string; lines: number }

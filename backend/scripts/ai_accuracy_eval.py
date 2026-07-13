@@ -160,7 +160,7 @@ SCENARIOS = [
     {
         "id": 20,
         "name": "配置OSPF认证",
-        "prompt": "为OSPF进程1的区域0配置MD5认证，密码为Huawei@123",
+        "prompt": "为OSPF进程1的区域0配置MD5认证，密码使用占位符",
         "expected_keywords": ["ospf 1", "area 0", "authentication-mode"],
         "category": "路由协议",
     },

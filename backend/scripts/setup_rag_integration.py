@@ -16,7 +16,7 @@ from pathlib import Path
 # RAG服务配置
 RAG_BASE_URL = os.getenv("RAG_BASE_URL", "http://localhost:80")
 RAG_USERNAME = os.getenv("RAG_USERNAME", "admin")
-RAG_PASSWORD = os.getenv("RAG_PASSWORD", "__REDACTED_RAG_PASSWORD__")
+RAG_PASSWORD = os.getenv("RAG_PASSWORD", "")
 
 # 项目根目录
 PROJECT_ROOT = Path(__file__).parent.parent.parent
@@ -58,7 +58,7 @@ def login_rag() -> str:
         data = resp.json()
         token = data.get("access_token", "")
         if token:
-            print_status(f"登录成功，获取到Token: {token[:20]}...")
+            print_status("登录成功，已获取Token")
             return token
         else:
             print_status("登录响应中没有access_token", False)
@@ -195,6 +195,10 @@ def main():
     print(f"RAG服务地址: {RAG_BASE_URL}")
     print(f"项目路径: {PROJECT_ROOT}")
 
+    if not RAG_PASSWORD:
+        print("\n错误: RAG_PASSWORD 未设置，不能使用脚本内置默认密码")
+        sys.exit(1)
+
     # 步骤1: 检查服务
     if not check_rag_service():
         print("\n错误: RAG服务未运行，请先启动RAG服务")
@@ -224,7 +228,7 @@ def main():
     print("=" * 60)
     print(f"  RAG_BASE_URL: {RAG_BASE_URL}")
     print(f"  RAG_DEFAULT_KB_ID: {kb_id}")
-    print(f"  RAG_JWT_TOKEN: {token[:20]}...")
+    print("  RAG_JWT_TOKEN: 已写入本地.env，未在输出中显示")
     print("\n请重启后端服务以加载新配置。")
 
     return 0

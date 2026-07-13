@@ -4,10 +4,10 @@ import docker
 import sys
 import os
 
-# === 关键配置的期望值（从环境变量读取，不硬编码）===
+# === 关键配置的期望值（从环境变量读取，不硬编码敏感凭据）===
 EXPECTED = {
-    'DEVICE_DEFAULT_USERNAME': 'Rfvbgt#123',
-    'DEVICE_DEFAULT_PASSWORD': '__REDACTED_DEVICE_PASSWORD__',
+    'DEVICE_DEFAULT_USERNAME': os.getenv('EXPECTED_DEVICE_DEFAULT_USERNAME', ''),
+    'DEVICE_DEFAULT_PASSWORD': os.getenv('EXPECTED_DEVICE_DEFAULT_PASSWORD', ''),
     'DB_HOST': 'sim-mysql',
     'DB_NAME': 'sim_workspace',
     'MINIO_ENDPOINT': '172.17.0.1:9000',
@@ -29,6 +29,10 @@ def main():
     # 校验关键配置
     errors = []
     for key, expected in EXPECTED.items():
+        # Sensitive expected values are optional. If not supplied by the
+        # operator, do not overwrite existing .env credentials with blanks.
+        if key in ('DEVICE_DEFAULT_USERNAME', 'DEVICE_DEFAULT_PASSWORD') and not expected:
+            continue
         actual = env_vars.get(key, '')
         if actual != expected:
             errors.append(f"  {key}: 期望={expected} 实际={actual}")

@@ -153,7 +153,10 @@ class LLMService:
         return safe_commands, warnings
 
     async def generate_cli_commands(
-        self, natural_language: str, device_model: Optional[str] = None
+        self,
+        natural_language: str,
+        device_model: Optional[str] = None,
+        include_raw: bool = False,
     ) -> dict:
         """自然语言转CLI命令"""
         prompt = f"""将以下网络运维需求转换为华为VRP CLI命令。
@@ -179,10 +182,13 @@ class LLMService:
             try:
                 cleaned = strip_markdown_json(response)
                 result = json.loads(cleaned)
+                raw_commands = result.get("commands", [])
                 safe_commands, warnings = self._filter_dangerous_commands(
-                    result.get("commands", [])
+                    raw_commands
                 )
                 result["commands"] = safe_commands
+                if include_raw:
+                    result["_raw_commands"] = raw_commands
                 result.setdefault("warnings", []).extend(warnings)
                 # 确保explanation字段存在
                 result.setdefault("explanation", "命令已生成")
@@ -202,7 +208,10 @@ class LLMService:
         await self._log_request(
             "generate_cli",
             natural_language,
-            json.dumps(result, ensure_ascii=False),
+            json.dumps(
+                {k: v for k, v in result.items() if not k.startswith("_")},
+                ensure_ascii=False,
+            ),
             start,
         )
         return result
@@ -216,19 +225,25 @@ class LLMService:
         start = time.time()
 
         # Step 1: LLM生成CLI命令
-        cli_result = await self.generate_cli_commands(natural_language, device_model)
+        cli_result = await self.generate_cli_commands(
+            natural_language,
+            device_model,
+            include_raw=True,
+        )
         commands = cli_result.get("commands", [])
 
-        # Step 2: 安全过滤（兜底）
+        # Step 2: 高危命令检测（必须在过滤前，用原始命令）
+        raw_commands = cli_result.get("_raw_commands", commands)
+        original_text = "\n".join(raw_commands)
+        high_risk = VRPValidator.check_high_risk_commands(original_text)
+
+        # Step 3: 安全过滤（兜底）
         safe_commands, warnings = self._filter_dangerous_commands(commands)
         warnings.extend(cli_result.get("warnings", []))
 
-        # Step 3: VRP四层校验
+        # Step 4: VRP四层校验（用过滤后的安全命令）
         config_text = "\n".join(safe_commands)
         validation_results = self.validator.validate(config_text, device_model)
-
-        # Step 4: 高危命令检测
-        high_risk = VRPValidator.check_high_risk_commands(config_text)
 
         all_passed = (
             all(r["passed"] for r in validation_results) and len(high_risk) == 0

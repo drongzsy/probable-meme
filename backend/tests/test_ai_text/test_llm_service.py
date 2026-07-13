@@ -53,6 +53,8 @@ class TestLLMServiceGenerateCLI:
 
         # format flash应被拦截
         assert "format flash:" not in result["commands"]
+        assert "_raw_commands" not in result
+        assert "raw_commands" not in result
         assert any("拦截" in w for w in result["warnings"])
 
     @pytest.mark.asyncio

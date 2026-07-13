@@ -1,0 +1,11 @@
+{
+    "schema_version": 2,
+    "commit": "f7987c18fd40333191e6e164fa7a6e7df1b7180b",
+    "indexed_at": "2026-07-13T01:01:46Z",
+    "project": "mnt-d-ipe4bbbfe79c9fe5b7a5e4bd9ce58fb0e9a1b9e79bae",
+    "nodes": 2192,
+    "edges": 7846,
+    "original_size": 9764864,
+    "compressed_size": 1382548,
+    "compression_level": 3
+}

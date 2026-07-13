@@ -168,7 +168,8 @@
 
 <script setup lang="ts">
 import { ref, computed, onMounted } from 'vue'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { ElMessage } from 'element-plus/es/components/message/index'
+import { ElMessageBox } from 'element-plus/es/components/message-box/index'
 import {
   listLabs, createLab, deleteLab, startSession, getSession,
   scoreSession, startSandbox, getOperationLogs, exportLogsJsonl,

@@ -19,6 +19,7 @@ class Settings(BaseSettings):
     db_password: str = ""
     db_pool_size: int = 10
     db_max_overflow: int = 20
+    db_pool_recycle: int = 1800
 
     # MinIO
     minio_endpoint: str = "127.0.0.1:9000"

@@ -2,8 +2,13 @@
 
 **文档版本**：V3.0（集成工具插件标注）
 **编制日期**：2026年6月14日
-**文档性质**：AI Coding执行指南——AI读取本文档后可自主执行开发任务
-**关联文档**：开发计划V4.1.md + 开发计划V4.1_补充.md + 工具使用指南.md
+**文档性质**：历史参考与自动化测试素材库——不得作为 V6.0 主执行依据
+**历史关联文档**：开发计划V4.1.md + 开发计划V4.1_补充.md + 工具使用指南.md
+**当前执行依据**：`IP仿真运维管理工作台_AI Coding执行规范.md` + `IP仿真运维管理工作台_项目设计方案V6.0.md` + `IP仿真运维管理工作台_详细开发计划V6.0.md`
+
+> **V6.0 执行声明**：本文档不废弃，但已降级为“历史参考与自动化测试素材库”。后续 Codex/Claude/Hermes 不得按本文档作为 V6.0 主开发路线执行，只能复用其中仍然有效的测试清单、自动化检查步骤、工具命令和验收模板。凡本文档与 V6.0 项目设计方案、V6.0 详细开发计划、AI Coding 执行规范存在冲突，一律以 V6.0 三份文档为准。
+>
+> **废弃内容声明**：本文档中曾出现的 SNMP/MIB/OID 监控路线、旧版 RAG Web UI 绑定方案、旧版阶段划分和旧版时间估算均不得直接作为 V6.0 执行依据。V6.0 统一采用 SSH 采集，知识库通过 KnowledgeProvider 抽象接入，AnythingLLM 仅作为过渡底座。
 
 ---
 
@@ -52,7 +57,7 @@
 | 约束 | 说明 |
 |------|------|
 | 设备管理 | 全部通过SSH（eNSP REST API不可用） |
-| 设备凭证 | 交换机：Chasdfgh_777，路由器：__REDACTED_DEVICE_PASSWORD__，用户名：Rfvbgt#123 |
+| 设备凭证 | 以 `.env` 或授权设备清单为准；需要时到设备清单查找，不在方案、日志、代码中记录明文用户名和密码 |
 | 管理子网 | 192.168.100.0/24 |
 | 用户权限 | 两级（管理员/用户） |
 | 知识库 | RAG Web UI独立部署，另行管控 |
@@ -71,7 +76,7 @@
 | 拓扑可视化 | AntV G6渲染+自动发现 | 查看拓扑→触发发现→节点着色 |
 | WebSSH | 终端可连接+会话隔离+日志 | 多用户同时连接不同设备 |
 | 配置下发 | 双通道+VRP校验+事务+回滚+双写 | 单台/批量下发→验证→回滚 |
-| SNMP监控 | CPU/内存/流量采集+阈值告警 | 查看指标→触发告警 |
+| SSH监控 | CPU/内存/接口/协议状态采集+阈值告警 | 查看指标→触发告警 |
 | AI知识库问答 | RAG对接+问答可用 | 提问→得到回答→引用来源 |
 | AI配置审查 | 配置输入→审查结果 | 输入配置→查看问题列表 |
 | AI自然语言转CLI | 自然语言→VRP CLI命令 | 输入描述→生成命令 |
@@ -87,7 +92,7 @@
 [ ] 知识库问答→流式响应→引用来源 全流程可用
 [ ] 配置审查→问题列表→人工确认 全流程可用
 [ ] 自然语言→CLI命令→预览 全流程可用
-[ ] SNMP采集→指标展示→阈值告警 全流程可用
+[ ] SSH采集→指标展示→阈值告警 全流程可用
 [ ] 故障注入→操作→评分 全流程可用
 [ ] 3-5人同时使用无冲突
 
@@ -481,12 +486,12 @@ M2里程碑检查清单：
   [COMMIT] git add . && git commit -m "feat: implement deploy transaction + verification"
 ```
 
-### Day 3：SNMP监控
+### Day 3：SSH监控
 
 ```
 执行步骤：
 1. 实现 modules/monitor/models.py（MetricRecord分区表/MetricAggregated/Alarm）
-2. 实现 engines/snmp_exec.py（SNMPExecutor+华为MIB OID）
+2. 实现 SSH 采集执行器（SSHMetricCollector+设备类型命令适配）
 3. 实现 modules/monitor/service.py（MetricCollector+告警引擎+eNSP健康监控）
 4. 实现分区表+数据聚合+数据清理（30天）
 
@@ -495,7 +500,7 @@ M2里程碑检查清单：
   [TEST] python -m pytest tests/test_monitor/ -v
   [CG:explore] codegraph explore "MetricCollector" 检查采集链路
   [CG:explore] codegraph explore "AlarmService" 检查告警逻辑
-  [COMMIT] git add . && git commit -m "feat: implement SNMP monitoring + alarm"
+  [COMMIT] git add . && git commit -m "feat: implement SSH monitoring + alarm"
 ```
 
 ### Day 4-4.5：监控前端+联调
@@ -536,7 +541,7 @@ M2里程碑检查清单：
 M3里程碑检查清单：
 [ ] 配置下发全流程可用（VRP校验+事务+双写）
 [ ] 事务回滚正常
-[ ] SNMP指标采集正常
+[ ] SSH指标采集正常
 [ ] 阈值告警正常
 [ ] 配置版本管理可用（Monaco Diff对比+回滚）
 [ ] 前端页面联调通过
@@ -700,10 +705,12 @@ BACKUP_DIR="/backup/$(date +%Y%m%d)"
 mkdir -p $BACKUP_DIR
 
 # MySQL备份
-docker exec sim-mysql mysqldump -u root -p${MYSQL_ROOT_PASSWORD} sim_workspace > $BACKUP_DIR/mysql.sql
+# 不在宿主机命令行、日志或文档中展开明文密码。
+# 优先让容器从自身环境变量读取账号密码。
+docker exec sim-mysql sh -c 'mysqldump -u"$MYSQL_USER" -p"$MYSQL_PASSWORD" sim_workspace' > "$BACKUP_DIR/mysql.sql"
 
 # MinIO备份
-mc mirror sim-minio/sim-workstation $BACKUP_DIR/minio/
+mc mirror sim-minio/sim-workstation "$BACKUP_DIR/minio/"
 
 # 清理7天前的备份
 find /backup -type d -mtime +7 -exec rm -rf {} \;
@@ -717,6 +724,6 @@ find /backup -type d -mtime +7 -exec rm -rf {} \;
 |--------|------|--------|----------|----------|
 | M1 | 第1周末 | Docker+认证+设备+拓扑+WebSSH | 登录→设备→终端 | [TEST]+[SP:code-review]+[CG:explore] |
 | M2 | 第2周末 | RAG+问答+审查+配置生成 | AI全流程可用 | [TEST]+[SP:security-review]+[CG:explore] |
-| M3 | 第4周末 | 配置下发+SNMP监控+告警 | 下发→监控→告警 | [TEST]+[SP:code-review]+[CG:explore] |
+| M3 | 第4周末 | 配置下发+SSH监控+告警 | 下发→监控→告警 | [TEST]+[SP:code-review]+[CG:explore] |
 | M4 | 第5周末 | 实训+Lab+系统管理 | 全功能可用 | [TEST]+[GS:qa] |
 | M5 | 第6周末 | 文档+验收报告 | 全部验收通过 | [TEST]+[SP:security-review]+[GS:qa] |

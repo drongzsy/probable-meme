@@ -45,7 +45,7 @@
 
 <script setup lang="ts">
 import { ref, onMounted, watch } from 'vue'
-import { ElMessage } from 'element-plus'
+import { ElMessage } from 'element-plus/es/components/message/index'
 import { listBackgroundTasks } from '@/api/system'
 
 interface TaskItem {
