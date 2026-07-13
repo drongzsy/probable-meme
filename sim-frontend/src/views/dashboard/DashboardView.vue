@@ -1,0 +1,314 @@
+<template>
+  <div class="dashboard-shell">
+    <div class="command-bar">
+      <div>
+        <div class="eyebrow">当前环境</div>
+        <div class="environment-name">
+          {{ summary?.environment_name || 'IP仿真运维管理工作台' }}
+          <span class="status-dot" :class="summary?.environment_status || 'unknown'"></span>
+        </div>
+      </div>
+      <div class="service-strip" v-if="summary">
+        <div class="service-item">
+          <span class="service-label">数据库</span>
+          <strong :class="statusClass(summary.services.database.status)">{{ serviceLabel(summary.services.database.status) }}</strong>
+        </div>
+        <div class="service-item">
+          <span class="service-label">模型</span>
+          <strong :class="statusClass(summary.services.llm.status)">{{ summary.services.llm.model || serviceLabel(summary.services.llm.status) }}</strong>
+        </div>
+        <div class="service-item">
+          <span class="service-label">知识库</span>
+          <strong :class="statusClass(summary.services.knowledge.status)">{{ serviceLabel(summary.services.knowledge.status) }}</strong>
+        </div>
+        <div class="service-item clock">
+          <span class="service-label">系统时间</span>
+          <strong>{{ currentTime }}</strong>
+        </div>
+        <button class="icon-button" :disabled="loading" title="刷新总览" @click="loadSummary">↻</button>
+      </div>
+    </div>
+
+    <div v-if="loading && !summary" class="state-panel">
+      <span class="spinner"></span> 正在汇总运行状态
+    </div>
+    <el-alert v-else-if="error" :title="error" type="error" show-icon :closable="false">
+      <template #default><el-button link type="primary" @click="loadSummary">重新加载</el-button></template>
+    </el-alert>
+
+    <template v-if="summary">
+      <section class="kpi-grid" aria-label="运行状态摘要">
+        <button class="kpi" @click="router.push('/devices')">
+          <span>资产总数</span><strong>{{ summary.devices.total }}</strong><small>台设备</small>
+        </button>
+        <button class="kpi" @click="router.push('/devices')">
+          <span>在线设备</span><strong class="ok-text">{{ summary.devices.online }}</strong><small>可达率 {{ onlineRate }}%</small>
+        </button>
+        <button class="kpi" @click="router.push('/topology')">
+          <span>拓扑链路</span><strong>{{ summary.topology?.link_count || 0 }}</strong><small>{{ summary.topology?.name || '未配置主拓扑' }}</small>
+        </button>
+        <button class="kpi" @click="router.push('/deploy')">
+          <span>运行任务</span><strong class="cyan-text">{{ summary.tasks.active }}</strong><small>{{ summary.tasks.pending }} 项等待</small>
+        </button>
+        <button class="kpi" @click="router.push('/deploy')">
+          <span>待审批</span><strong class="warn-text">{{ summary.risks.pending_approval }}</strong><small>高风险变更</small>
+        </button>
+        <button class="kpi" @click="router.push('/alarms')">
+          <span>活跃告警</span><strong class="danger-text">{{ summary.alarms.active }}</strong><small>{{ summary.alarms.critical }} 条严重</small>
+        </button>
+      </section>
+
+      <div class="primary-grid">
+        <section class="panel topology-panel">
+          <header class="panel-header">
+            <div><span class="section-kicker">网络态势</span><h2>{{ summary.topology?.name || '基线拓扑' }}</h2></div>
+            <div class="panel-actions">
+              <span v-if="summary.topology" class="meta">{{ summary.topology.device_count }} 设备 · {{ summary.topology.link_count }} 链路</span>
+              <el-button link type="primary" @click="router.push('/topology')">完整拓扑</el-button>
+            </div>
+          </header>
+          <div v-if="!summary.topology?.nodes.length" class="empty-state">暂无主拓扑数据</div>
+          <div v-else class="topology-canvas" @click="router.push('/topology')">
+            <svg viewBox="0 0 1000 560" role="img" :aria-label="`${summary.topology.name}拓扑图`">
+              <g class="topology-links">
+                <line
+                  v-for="link in topologyLinks"
+                  :key="link.id"
+                  :x1="link.x1" :y1="link.y1" :x2="link.x2" :y2="link.y2"
+                  :class="{ down: link.status !== 'up' }"
+                />
+              </g>
+              <g v-for="node in topologyNodes" :key="node.id" class="topology-node" :transform="`translate(${node.x}, ${node.y})`">
+                <circle r="24" :class="node.status" />
+                <text class="node-type" text-anchor="middle" y="4">{{ deviceMark(node.device_type) }}</text>
+                <text class="node-name" text-anchor="middle" y="43">{{ node.hostname }}</text>
+                <title>{{ node.hostname }} · {{ statusLabel(node.status) }} · {{ node.network_role }}</title>
+              </g>
+            </svg>
+            <div class="topology-legend">
+              <span><i class="legend-dot online"></i>在线</span>
+              <span><i class="legend-dot offline"></i>离线</span>
+              <span><i class="legend-dot unknown"></i>未知</span>
+              <span><i class="legend-line"></i>链路</span>
+            </div>
+          </div>
+        </section>
+
+        <aside class="operations-column">
+          <section class="panel task-panel">
+            <header class="panel-header">
+              <div><span class="section-kicker">自动化工作流</span><h2>当前任务</h2></div>
+              <el-button link type="primary" @click="router.push('/deploy')">任务中心</el-button>
+            </header>
+            <div v-if="!summary.tasks.items.length" class="empty-state compact">当前无运行任务</div>
+            <div v-else class="task-list">
+              <button v-for="task in summary.tasks.items.slice(0, 5)" :key="`${task.kind}-${task.id}`" class="task-row" @click="openTask(task.kind)">
+                <div class="task-topline">
+                  <span class="task-kind">{{ taskKindLabel(task.kind) }}</span>
+                  <span class="task-status" :class="task.status">{{ statusLabel(task.status) }}</span>
+                </div>
+                <strong>{{ task.name }}</strong>
+                <div class="progress-track"><i :style="{ width: `${task.progress}%` }"></i></div>
+              </button>
+            </div>
+          </section>
+
+          <section class="panel risk-panel">
+            <header class="panel-header">
+              <div><span class="section-kicker">风险与建议</span><h2>运维关注项</h2></div>
+              <span class="ai-badge" :class="statusClass(summary.services.llm.status)">AI {{ serviceLabel(summary.services.llm.status) }}</span>
+            </header>
+            <div v-if="!summary.risks.items.length" class="healthy-state"><span>✓</span> 当前没有活动风险</div>
+            <button v-for="risk in summary.risks.items" :key="risk.title" class="risk-row" @click="router.push(risk.route)">
+              <i :class="risk.level"></i><span><strong>{{ risk.title }}</strong><small>{{ risk.detail }}</small></span><b>›</b>
+            </button>
+            <div class="ai-note">
+              {{ summary.services.llm.status === 'configured' ? '模型已配置；首页仅展示已落库的风险，不阻塞等待实时推理。' : '模型未配置；设备、任务与告警聚合仍可正常使用。' }}
+            </div>
+          </section>
+        </aside>
+      </div>
+
+      <section class="panel activity-panel">
+        <header class="panel-header">
+          <div><span class="section-kicker">命令流 / 日志流</span><h2>最近执行记录</h2></div>
+          <span class="meta">数据更新于 {{ formatTime(summary.generated_at) }}</span>
+        </header>
+        <div v-if="!summary.activity.length" class="empty-state compact">暂无审计记录</div>
+        <div v-else class="activity-grid">
+          <div v-for="item in summary.activity.slice(0, 8)" :key="item.id" class="activity-row">
+            <time>{{ formatTime(item.created_at, true) }}</time>
+            <span class="log-level" :class="item.result">{{ item.result === 'success' ? 'OK' : 'WARN' }}</span>
+            <strong>{{ moduleLabel(item.module) }}</strong>
+            <span>{{ actionLabel(item.action) }}</span>
+          </div>
+        </div>
+      </section>
+    </template>
+  </div>
+</template>
+
+<script setup lang="ts">
+import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { useRouter } from 'vue-router'
+import { getDashboardSummary, type DashboardLink, type DashboardNode, type DashboardSummary, type DashboardTask } from '../../api/dashboard'
+
+const router = useRouter()
+const summary = ref<DashboardSummary | null>(null)
+const loading = ref(false)
+const error = ref('')
+const now = ref(new Date())
+let clockTimer = 0
+
+const currentTime = computed(() => now.value.toLocaleString('zh-CN', { hour12: false }))
+const onlineRate = computed(() => summary.value?.devices.total ? Math.round(summary.value.devices.online / summary.value.devices.total * 100) : 0)
+
+const layerFor = (node: DashboardNode) => {
+  const role = (node.network_role || '').toLowerCase()
+  if (/(backbone|external|vpn_rr|骨干)/.test(role)) return 0
+  if (/(core|provincial|aggregation|distribution|汇聚)/.test(role)) return 1
+  if (/(business|bras|access|接入)/.test(role)) return 2
+  if (/(management|switch|edge)/.test(role)) return 3
+  if (node.device_type === 'router') return 0
+  if (node.device_type === 'switch_l3') return 1
+  if (node.device_type === 'switch_l2') return 2
+  return 3
+}
+
+const topologyNodes = computed(() => {
+  const nodes = summary.value?.topology?.nodes || []
+  const layers = [0, 1, 2, 3].map(layer => nodes.filter(node => layerFor(node) === layer))
+  return layers.flatMap((items, layer) => items.map((node, index) => ({
+    ...node,
+    x: [110, 360, 640, 890][layer],
+    y: 55 + (index + 1) * 450 / (items.length + 1),
+  })))
+})
+
+const topologyLinks = computed(() => {
+  const positions = new Map(topologyNodes.value.map(node => [node.id, node]))
+  return (summary.value?.topology?.links || []).flatMap((link: DashboardLink) => {
+    const source = positions.get(link.source_device_id)
+    const target = positions.get(link.target_device_id)
+    return source && target ? [{ ...link, x1: source.x, y1: source.y, x2: target.x, y2: target.y }] : []
+  })
+})
+
+const loadSummary = async () => {
+  loading.value = true
+  error.value = ''
+  try {
+    summary.value = await getDashboardSummary() as unknown as DashboardSummary
+  } catch (e: any) {
+    if (e.response?.status !== 401) error.value = '总览数据加载失败，请检查后端服务后重试。'
+  } finally {
+    loading.value = false
+  }
+}
+
+const deviceMark = (type: string) => ({ router: 'R', switch_l3: 'L3', switch_l2: 'L2', firewall: 'FW', server: 'SV' }[type] || 'IP')
+const serviceLabel = (status: string) => ({ healthy: '正常', configured: '已配置', not_configured: '未配置', unavailable: '不可用' }[status] || status)
+const statusClass = (status: string) => ['healthy', 'configured', 'operational', 'success', 'online'].includes(status) ? 'ok-text' : status === 'not_configured' ? 'muted-text' : 'warn-text'
+const statusLabel = (status: string) => ({ pending: '等待中', validating: '校验中', deploying: '下发中', verifying: '验证中', running: '运行中', in_progress: '进行中', success: '已完成', completed: '已完成', failed: '失败', online: '在线', offline: '离线', unknown: '未知' }[status] || status)
+const taskKindLabel = (kind: string) => ({ deploy: '配置', background: '后台', training: '实训' }[kind] || kind)
+const moduleLabel = (module: string) => ({ device: '设备', deploy: '配置', monitor: '监控', ai: 'AI', auth: '认证', system: '系统', training: '实训' }[module] || module)
+const actionLabel = (action: string) => ({ health_check: '健康检查', login: '用户登录', create: '创建', update: '更新', delete: '删除', deploy: '配置下发' }[action] || action)
+const formatTime = (value: string, onlyTime = false) => new Date(value).toLocaleString('zh-CN', { hour12: false, ...(onlyTime ? { hour: '2-digit', minute: '2-digit', second: '2-digit' } : {}) })
+const openTask = (kind: DashboardTask['kind']) => router.push(kind === 'training' ? '/training' : kind === 'background' ? '/system/tasks' : '/deploy')
+
+onMounted(() => {
+  loadSummary()
+  clockTimer = window.setInterval(() => { now.value = new Date() }, 1000)
+})
+onUnmounted(() => window.clearInterval(clockTimer))
+</script>
+
+<style scoped>
+.dashboard-shell { min-height: 100%; color: #dce8f2; letter-spacing: 0; }
+.command-bar { min-height: 66px; display: flex; align-items: center; justify-content: space-between; gap: 24px; padding: 0 2px 14px; border-bottom: 1px solid #273444; }
+.eyebrow, .section-kicker, .service-label { display: block; color: #7f93a6; font-size: 11px; line-height: 1.4; }
+.environment-name { margin-top: 3px; font-size: 17px; font-weight: 700; }
+.status-dot { display: inline-block; width: 8px; height: 8px; margin-left: 8px; border-radius: 50%; background: #7f93a6; box-shadow: 0 0 0 4px rgba(127,147,166,.12); }
+.status-dot.operational { background: #55d98c; box-shadow: 0 0 0 4px rgba(85,217,140,.12); }
+.status-dot.degraded { background: #f0b45b; box-shadow: 0 0 0 4px rgba(240,180,91,.12); }
+.service-strip { display: flex; align-items: center; gap: 24px; min-width: 0; }
+.service-item { min-width: 82px; }
+.service-item strong { display: block; margin-top: 2px; max-width: 150px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
+.clock { min-width: 150px; }
+.icon-button { width: 34px; height: 34px; border: 1px solid #314459; background: #121d28; color: #a9bdce; font-size: 20px; cursor: pointer; }
+.icon-button:hover { border-color: #35c7d7; color: #35c7d7; }
+.icon-button:disabled { opacity: .5; cursor: wait; }
+.state-panel { min-height: 240px; display: grid; place-items: center; color: #7f93a6; }
+.spinner { width: 18px; height: 18px; border: 2px solid #314459; border-top-color: #35c7d7; border-radius: 50%; animation: spin .8s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.kpi-grid { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); border-bottom: 1px solid #273444; }
+.kpi { min-width: 0; height: 112px; padding: 18px 20px; text-align: left; border: 0; border-right: 1px solid #273444; background: transparent; color: inherit; cursor: pointer; }
+.kpi:last-child { border-right: 0; }
+.kpi:hover { background: #121d28; }
+.kpi span { display: block; color: #8397a9; font-size: 12px; }
+.kpi strong { display: inline-block; margin: 7px 8px 2px 0; color: #f4f8fb; font-size: 28px; line-height: 1; }
+.kpi small { color: #71879a; font-size: 11px; }
+.primary-grid { display: grid; grid-template-columns: minmax(0, 1fr) 340px; min-height: 520px; border-bottom: 1px solid #273444; }
+.panel { min-width: 0; background: #101922; }
+.topology-panel { padding: 18px 20px 12px; border-right: 1px solid #273444; }
+.panel-header { min-height: 42px; display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
+.panel-header h2 { margin: 2px 0 0; color: #edf5fa; font-size: 15px; line-height: 1.4; }
+.panel-actions { display: flex; align-items: center; gap: 12px; }
+.meta { color: #71879a; font-size: 11px; }
+.topology-canvas { position: relative; height: 450px; margin-top: 8px; overflow: hidden; background-color: #0d151e; background-image: linear-gradient(#17232f 1px, transparent 1px), linear-gradient(90deg, #17232f 1px, transparent 1px); background-size: 28px 28px; cursor: pointer; }
+.topology-canvas svg { width: 100%; height: 100%; }
+.topology-links line { stroke: #2a8fa8; stroke-width: 1.5; opacity: .7; }
+.topology-links line.down { stroke: #ff6b6b; stroke-dasharray: 6 5; }
+.topology-node circle { fill: #163442; stroke: #35c7d7; stroke-width: 3; }
+.topology-node circle.online { fill: #174632; stroke: #55d98c; }
+.topology-node circle.offline { fill: #4b2529; stroke: #ff6b6b; }
+.topology-node circle.maintenance { fill: #4a3820; stroke: #f0b45b; }
+.node-type { fill: #eef7fa; font-size: 11px; font-weight: 700; }
+.node-name { fill: #b8c8d5; font-size: 11px; }
+.topology-legend { position: absolute; right: 12px; bottom: 10px; display: flex; gap: 14px; padding: 7px 9px; background: rgba(11,17,24,.88); color: #7f93a6; font-size: 10px; }
+.topology-legend span { display: flex; align-items: center; gap: 5px; }
+.legend-dot { width: 7px; height: 7px; border-radius: 50%; background: #7f93a6; }
+.legend-dot.online { background: #55d98c; }.legend-dot.offline { background: #ff6b6b; }.legend-dot.unknown { background: #7f93a6; }
+.legend-line { width: 16px; border-top: 1px solid #35c7d7; }
+.operations-column { display: grid; grid-template-rows: 1fr auto; min-width: 0; }
+.task-panel, .risk-panel { padding: 18px; }
+.task-panel { border-bottom: 1px solid #273444; }
+.task-list { margin-top: 12px; }
+.task-row { display: block; width: 100%; padding: 10px 0; text-align: left; border: 0; border-bottom: 1px solid #202d39; background: transparent; color: inherit; cursor: pointer; }
+.task-row:hover strong { color: #35c7d7; }
+.task-row strong { display: block; margin: 5px 0 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
+.task-topline { display: flex; justify-content: space-between; color: #7f93a6; font-size: 10px; }
+.task-status.failed { color: #ff6b6b; }.task-status.success, .task-status.completed { color: #55d98c; }.task-status.pending { color: #f0b45b; }
+.progress-track { height: 3px; overflow: hidden; background: #263441; }
+.progress-track i { display: block; height: 100%; background: #35c7d7; }
+.ai-badge { padding: 3px 7px; border: 1px solid #314459; font-size: 10px; }
+.risk-row { display: grid; grid-template-columns: 8px minmax(0, 1fr) auto; align-items: center; gap: 10px; width: 100%; padding: 10px 0; text-align: left; border: 0; border-bottom: 1px solid #202d39; background: transparent; color: inherit; cursor: pointer; }
+.risk-row i { width: 7px; height: 28px; background: #f0b45b; }.risk-row i.critical { background: #ff6b6b; }
+.risk-row strong, .risk-row small { display: block; }.risk-row strong { font-size: 12px; }.risk-row small { margin-top: 3px; color: #71879a; font-size: 10px; }
+.risk-row b { color: #71879a; font-size: 18px; }
+.healthy-state { padding: 14px 0; color: #55d98c; font-size: 12px; }.healthy-state span { margin-right: 7px; }
+.ai-note { margin-top: 11px; padding: 9px 10px; border-left: 2px solid #35c7d7; background: #121f29; color: #8397a9; font-size: 10px; line-height: 1.6; }
+.activity-panel { padding: 16px 20px 20px; }
+.activity-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 28px; margin-top: 8px; }
+.activity-row { display: grid; grid-template-columns: 72px 38px 64px minmax(0, 1fr); align-items: center; gap: 9px; min-width: 0; padding: 8px 0; border-bottom: 1px solid #202d39; font-size: 11px; }
+.activity-row time { color: #71879a; }.activity-row strong { color: #a9bdce; }.activity-row > span:last-child { overflow: hidden; color: #7f93a6; text-overflow: ellipsis; white-space: nowrap; }
+.log-level { color: #f0b45b; font-size: 9px; font-weight: 700; }.log-level.success { color: #55d98c; }
+.empty-state { min-height: 360px; display: grid; place-items: center; color: #667b8e; font-size: 12px; }.empty-state.compact { min-height: 80px; }
+.ok-text { color: #55d98c !important; }.cyan-text { color: #35c7d7 !important; }.warn-text { color: #f0b45b !important; }.danger-text { color: #ff6b6b !important; }.muted-text { color: #7f93a6 !important; }
+
+@media (max-width: 1200px) {
+  .kpi-grid { grid-template-columns: repeat(3, 1fr); }
+  .kpi:nth-child(3) { border-right: 0; }.kpi:nth-child(-n+3) { border-bottom: 1px solid #273444; }
+  .primary-grid { grid-template-columns: 1fr; }
+  .topology-panel { border-right: 0; border-bottom: 1px solid #273444; }
+  .operations-column { grid-template-columns: 1fr 1fr; grid-template-rows: auto; }
+  .task-panel { border-right: 1px solid #273444; border-bottom: 0; }
+}
+@media (max-width: 760px) {
+  .command-bar, .service-strip { align-items: flex-start; }.command-bar { flex-direction: column; }.service-strip { width: 100%; flex-wrap: wrap; gap: 12px 20px; }
+  .clock { min-width: 130px; }.kpi-grid { grid-template-columns: repeat(2, 1fr); }.kpi:nth-child(2n) { border-right: 0; }.kpi { border-bottom: 1px solid #273444; }
+  .operations-column, .activity-grid { grid-template-columns: 1fr; }.task-panel { border-right: 0; border-bottom: 1px solid #273444; }
+  .topology-panel { padding: 14px 10px 10px; }.topology-canvas { height: 360px; }.meta { display: none; }
+  .activity-row { grid-template-columns: 62px 34px 52px minmax(0, 1fr); gap: 6px; }
+}
+</style>

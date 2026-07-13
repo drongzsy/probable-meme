@@ -65,6 +65,7 @@ from modules.deploy.router import router as deploy_router
 from modules.monitor.router import router as monitor_router
 from modules.training.router import router as training_router
 from modules.system.router import router as system_router
+from modules.dashboard.router import router as dashboard_router
 
 app.include_router(auth_router, prefix="/api/v1")
 app.include_router(device_router, prefix="/api/v1")
@@ -74,3 +75,4 @@ app.include_router(deploy_router, prefix="/api/v1")
 app.include_router(monitor_router, prefix="/api/v1")
 app.include_router(training_router, prefix="/api/v1")
 app.include_router(system_router, prefix="/api/v1")
+app.include_router(dashboard_router, prefix="/api/v1")

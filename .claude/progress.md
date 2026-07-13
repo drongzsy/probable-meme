@@ -1,6 +1,6 @@
 # 开发进度追踪
 
-## 当前阶段：V6.0 阶段1已完成，审计修复已关闭，等待进入阶段2确认
+## 当前阶段：V6.0 阶段2已完成，等待用户审计；阶段3未开始
 ## 项目路径：D:\IP仿真工作台项目
 ## 最后更新：2026-07-13
 
@@ -29,6 +29,19 @@
 | 1.9 敏感信息扫描 | 已完成 | 已按已知真实凭据模式扫描，排除 `.env`、日志、构建产物、虚拟环境后无命中。 |
 | 1.10 eNSP 只读命令基线 | 已完成 | `.claude/ensp-readonly-command-matrix.md` 已形成矩阵；21/21 SSH 认证成功，三项只读命令均有返回摘要。 |
 
+## 阶段2任务状态
+
+| 任务 | 状态 | 记录 |
+|---|---|---|
+| 2.0 UI参考图归档与验收口径确认 | 已完成 | 已读取并对照 `docs/assets/homepage-ui-reference.jpg`；采用顶部状态、左侧导航、中央拓扑、右侧任务/风险、底部日志布局。 |
+| 2.1 首页路由调整 | 已完成 | 根路由登录后默认进入 `/dashboard`，侧栏新增“运维总览”。 |
+| 2.2 首页布局实现 | 已完成 | 深色高信息密度运维工作台；桌面和移动端均完成响应式验证，移动导航使用抽屉。 |
+| 2.3 状态聚合接口 | 已完成 | 新增 `GET /api/v1/dashboard/summary`，带 JWT 鉴权和明确 OpenAPI 响应模型。 |
+| 2.4 拓扑总览嵌入 | 已完成 | 返回并渲染主拓扑真实节点/链路；当前数据库实测 21 台设备、49 条链路，无固定设备名。 |
+| 2.5 当前任务面板 | 已完成 | 聚合配置下发、后台任务、实训会话；全集计数、最近 10 条展示。 |
+| 2.6 风险与AI建议面板 | 已完成 | 基于离线设备、活动告警、高风险待审批任务生成可追溯风险；LLM/RAG 仅返回配置状态，不阻塞等待外部服务。 |
+| 2.7 命令流/日志流面板 | 已完成 | 展示最近审计活动及执行状态；空数据时显示明确空态。 |
+
 ## 已修复记录
 
 - `start_services.sh` 不再写死 MySQL/RAG 密码，服务探测不再把密码放入脚本。
@@ -55,13 +68,21 @@
 - 旧 SNMP 活动路径扫描：`SNMPExecutor`、`snmp_exec`、`pysnmp`、活动 MIB/OID 文档在活动源码/脚本中无命中。
 - `.claude/ensp-readonly-command-matrix.md`：21 台设备 SSH 认证成功，三项只读命令均记录返回摘要；未记录账号、密码、Token 或设备命令原始回显。
 - 审计修复验证：`cd backend && timeout 240s .venv/bin/python -m pytest tests/test_ai_text/test_llm_service.py tests/test_deploy/test_vrp_validator.py tests/test_deploy/test_config_verifier.py -q`：67 passed，1 warning。
+- 阶段2聚合 API TDD：认证缺失、真实数据聚合、超过 10 条任务准确计数均先失败后修复；`cd backend && .venv/bin/python -m pytest tests/test_dashboard/test_dashboard_api.py -q`：3 passed，7 warnings。
+- 阶段级后端回归：`cd backend && .venv/bin/python -m pytest tests/test_system tests/test_monitor tests/test_deploy tests/test_training tests/test_ai_text tests/test_rag_client.py tests/test_dashboard -q`：255 passed，13 warnings。
+- 前端最终构建：项目目录在 `/mnt/d` 的两次构建受到外部 SIGTERM 后，按操作手册 fallback 将源码机械复制到 `/tmp/ip-sim-frontend-build` 并复用原 `node_modules`；`npm run build` 通过，1773 modules transformed，built in 1m 35s。
+- 真实接口联调：`GET /api/v1/dashboard/summary` 返回 200；设备 21/在线 21、主拓扑 21 台设备/49 条链路、数据库 healthy，任务和告警空态正常。
+- 浏览器 QA：GStack browse 验证 `/` 重定向 `/dashboard`；1440x900 与 375x812 无横向溢出，SVG 渲染 21 节点/49 链路，拓扑入口进入 `/topology`，移动抽屉进入 `/devices`，清空旧 HMR 日志后控制台无错误。
 
 ## 遗留说明
 
 - 系统级 MySQL 服务此前无法在当前权限下停止；本项目验证使用 Docker MySQL `sim-mysql:3307`，不依赖系统 MySQL。
 - `.env` / `backend/.env` 属于本地运行配置，包含敏感变量，已从源码/文档扫描结论中排除；未修改密钥或密码。
 - 在 `/mnt/d` 路径下使用 `.venv` 启动和测试会有较长导入等待，本轮已用实际健康检查和测试结果确认可用。
+- 当前业务数据库无运行任务、活动告警和审计记录，浏览器验证覆盖其真实空态；有数据状态由聚合 API 测试覆盖。
+- 首页的 LLM/知识库状态表示“已配置/未配置”，阶段2不主动探测慢速外部服务；AnythingLLM/KnowledgeProvider 正式接入仍按后续阶段执行。
+- 13 条测试 warning 均为既有 Pydantic V2 和 `datetime.utcnow()` 弃用提示，本阶段未扩大范围处理。
 
 ## 阶段结论
 
-V6.0 阶段1已完成并通过本轮验证。审计指出的唯一阶段2前阻塞项 `test_generate_and_validate_high_risk_blocked` 已修复并复测通过。按用户要求，停止开发，等待进入阶段2确认。
+V6.0 阶段2：首页运维指挥中心已完成并通过本轮验证。阶段3未开始；按用户要求停止开发，等待阶段2审计。

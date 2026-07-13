@@ -5,8 +5,9 @@ const routes = [
   {
     path: '/',
     component: () => import('../views/LayoutView.vue'),
-    redirect: '/devices',
+    redirect: '/dashboard',
     children: [
+      { path: 'dashboard', name: '运维总览', component: () => import('../views/dashboard/DashboardView.vue') },
       { path: 'devices', name: '设备管理', component: () => import('../views/device/DeviceListView.vue') },
       { path: 'topology', name: '拓扑可视化', component: () => import('../views/device/TopologyView.vue') },
       { path: 'webssh/:deviceId?', name: 'WebSSH终端', component: () => import('../views/device/WebSSHView.vue') },
