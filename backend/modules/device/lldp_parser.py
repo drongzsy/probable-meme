@@ -3,6 +3,16 @@ import re
 from typing import List, Dict, Optional
 
 
+INTERFACE_RE = re.compile(
+    r"^(?:(?:[A-Za-z-]*Ethernet|GE|XGE|FE|MEth|Eth-Trunk|\d+GE)\d+(?:/\d+)*)$",
+    re.IGNORECASE,
+)
+
+
+def is_interface_name(name: str) -> bool:
+    return bool(INTERFACE_RE.fullmatch(name.strip()))
+
+
 def normalize_interface_name(name: str) -> str:
     """
     规范化接口名称，将完整名称转换为缩写格式。
@@ -10,6 +20,7 @@ def normalize_interface_name(name: str) -> str:
          GigabitEthernet0/0/0 -> GE0/0/0
     """
     name = re.sub(r'^GigabitEthernet', 'GE', name, flags=re.IGNORECASE)
+    name = re.sub(r'^XGigabitEthernet', 'XGE', name, flags=re.IGNORECASE)
     name = re.sub(r'^FastEthernet', 'FE', name, flags=re.IGNORECASE)
     return name
 
@@ -44,7 +55,7 @@ def parse_lldp_neighbor_brief(output: str) -> List[Dict[str, str]]:
         if not line or line.startswith('-') or line.startswith('Total'):
             continue
         parts = line.split()
-        if len(parts) >= 3:
+        if len(parts) >= 3 and is_interface_name(parts[0]) and is_interface_name(parts[2]):
             local_intf = normalize_interface_name(parts[0])
             neighbor_dev = parts[1]
             neighbor_intf = normalize_interface_name(parts[2])

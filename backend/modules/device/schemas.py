@@ -1,5 +1,5 @@
 """设备管理模块Schema"""
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from typing import Optional, List, Literal
 from datetime import datetime
 
@@ -89,6 +89,55 @@ class TopologyLinkResponse(BaseModel):
     status: str
     bandwidth: Optional[str] = None
     discovery_source: Optional[str] = None
+    source_type: str = "baseline"
+    source_ip: Optional[str] = None
+    target_ip: Optional[str] = None
 
     class Config:
         from_attributes = True
+
+
+class ImportedDevice(BaseModel):
+    hostname: str
+    mgmt_ip: str
+    notes: Optional[str] = None
+
+
+class ImportedLink(BaseModel):
+    source_device: str
+    source_interface: str
+    target_device: str
+    target_interface: str
+    source_ip: Optional[str] = None
+    target_ip: Optional[str] = None
+
+
+class ImportIssue(BaseModel):
+    code: str
+    message: str
+    row: Optional[int] = None
+
+
+class TopologyImportPreview(BaseModel):
+    is_valid: bool
+    devices: List[ImportedDevice] = Field(default_factory=list)
+    links: List[ImportedLink] = Field(default_factory=list)
+    issues: List[ImportIssue] = Field(default_factory=list)
+    ignored_sensitive_columns: List[str] = Field(default_factory=list)
+
+    @property
+    def device_count(self) -> int:
+        return len(self.devices)
+
+    @property
+    def link_count(self) -> int:
+        return len(self.links)
+
+
+class TopologyDiff(BaseModel):
+    missing: List[ImportedLink] = Field(default_factory=list)
+    unexpected: List[ImportedLink] = Field(default_factory=list)
+
+    @property
+    def has_differences(self) -> bool:
+        return bool(self.missing or self.unexpected)

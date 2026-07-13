@@ -1,45 +1,212 @@
 <template>
-  <div>
-    <div style="margin-bottom: 16px; display: flex; gap: 16px; align-items: center">
-      <el-button type="primary" @click="loadTopology" :loading="loading">刷新拓扑</el-button>
-      <el-button type="success" @click="runDiscover" :loading="discovering">LLDP自动发现</el-button>
-      <el-tag type="info">设备: {{ nodes.length }}</el-tag>
-      <el-tag type="success">链路: {{ edges.length }}</el-tag>
-      <el-tag v-if="discoverResult" type="warning">{{ discoverResult }}</el-tag>
+  <div class="topology-page">
+    <div class="topology-toolbar">
+      <div class="toolbar-actions">
+        <el-button type="primary" @click="loadTopology" :loading="loading">刷新</el-button>
+        <el-button type="success" @click="runDiscover" :loading="discovering">运行态校验</el-button>
+        <el-button @click="selectExcel">导入Excel基线</el-button>
+        <el-button @click="openVersions">版本记录</el-button>
+        <input ref="fileInput" class="file-input" type="file" accept=".xlsx" @change="onExcelSelected">
+      </div>
+      <div class="toolbar-counts">
+        <el-tag type="info">设备 {{ nodes.length }}</el-tag>
+        <el-tag type="success">基线链路 {{ baselineEdgeCount }}</el-tag>
+      </div>
     </div>
-    <div ref="graphContainer" style="width: 100%; height: calc(100vh - 200px); border: 1px solid #eee; border-radius: 8px; background: #fafafa; position: relative; overflow: hidden"></div>
-    <div v-if="!nodes.length && !loading" style="text-align: center; padding: 40px; color: #999">
+
+    <div v-if="runtimeCheck" class="runtime-status">
+      <el-tag :type="runtimeCheck.status === 'matched' ? 'success' : runtimeCheck.status === 'partial' ? 'warning' : 'danger'">
+        {{ runtimeStatusText }}
+      </el-tag>
+      <span>SSH {{ runtimeCheck.ssh_success }}/{{ runtimeCheck.ssh_success + runtimeCheck.ssh_failed }}</span>
+      <span>缺失 {{ runtimeCheck.diff.missing.length }}</span>
+      <span>新增 {{ runtimeCheck.diff.unexpected.length }}</span>
+      <span v-if="runtimeCheck.created_at">{{ formatTime(runtimeCheck.created_at) }}</span>
+      <span v-if="discoverResult">{{ discoverResult }}</span>
+    </div>
+
+    <div ref="graphContainer" class="graph-container"></div>
+    <div v-if="!nodes.length && !loading" class="empty-state">
       暂无拓扑数据，请先添加设备
     </div>
+
+    <el-dialog v-model="importDialogVisible" title="Excel基线导入预检" width="min(640px, 92vw)">
+      <div v-if="importPreview" class="import-preview">
+        <el-alert
+          :type="importPreview.is_valid ? 'success' : 'error'"
+          :closable="false"
+          :title="importPreview.is_valid ? '校验通过' : '校验失败'"
+        />
+        <div class="preview-counts">
+          <span>设备 {{ importPreview.device_count }}</span>
+          <span>互联关系 {{ importPreview.link_count }}</span>
+          <span>已忽略敏感列 {{ importPreview.ignored_sensitive_columns.length }}</span>
+        </div>
+        <el-table v-if="importPreview.issues.length" :data="importPreview.issues" max-height="260">
+          <el-table-column prop="code" label="规则" width="190" />
+          <el-table-column prop="message" label="问题" />
+          <el-table-column prop="row" label="行" width="70" />
+        </el-table>
+      </div>
+      <template #footer>
+        <el-button @click="importDialogVisible = false">取消</el-button>
+        <el-button type="primary" :disabled="!importPreview?.is_valid" :loading="importing" @click="confirmImport">
+          确认导入并创建版本
+        </el-button>
+      </template>
+    </el-dialog>
+
+    <el-dialog v-model="versionsVisible" title="拓扑基线版本" width="min(860px, 94vw)">
+      <el-table
+        :data="versions"
+        :empty-text="versionsLoading ? '加载中...' : '暂无版本记录'"
+        max-height="460"
+      >
+        <el-table-column prop="version" label="版本" width="80">
+          <template #default="scope">v{{ scope.row.version }}</template>
+        </el-table-column>
+        <el-table-column prop="source_name" label="来源" min-width="180" />
+        <el-table-column prop="source_type" label="类型" width="100" />
+        <el-table-column label="变更" min-width="220">
+          <template #default="scope">{{ versionSummary(scope.row) }}</template>
+        </el-table-column>
+        <el-table-column label="时间" width="170">
+          <template #default="scope">{{ formatTime(scope.row.created_at) }}</template>
+        </el-table-column>
+        <el-table-column label="操作" width="90" fixed="right">
+          <template #default="scope">
+            <el-button link type="danger" @click="rollbackVersion(scope.row.version)">回滚</el-button>
+          </template>
+        </el-table-column>
+      </el-table>
+    </el-dialog>
   </div>
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted, onUnmounted, nextTick } from 'vue'
+import { computed, ref, onMounted, onUnmounted, nextTick } from 'vue'
 import { ElMessage } from 'element-plus/es/components/message/index'
-import { getDevices, getTopologies, getTopologyLinks, discoverTopologyLinks } from '../../api/device'
+import { ElMessageBox } from 'element-plus/es/components/message-box/index'
+import {
+  discoverTopologyLinks,
+  getDevices,
+  getLatestRuntimeCheck,
+  getTopologies,
+  getTopologyLinks,
+  getTopologyVersions,
+  importTopologyBaseline,
+  rollbackTopologyVersion,
+  validateTopologyImport,
+  type DeviceRecord,
+  type ImportPreview,
+  type RuntimeCheckResult,
+  type TopologyLinkRecord,
+  type TopologyRuntimeDiff,
+  type TopologyVersion,
+} from '../../api/device'
+
+interface GraphNode {
+  id: string
+  label: string
+  status: string
+  type: string
+  model: string
+  mgmt_ip: string
+  network_role?: string
+}
+
+interface GraphEdge {
+  source: string
+  target: string
+  source_name: string
+  target_name: string
+  source_interface: string
+  target_interface: string
+  source_ip?: string
+  target_ip?: string
+  link_type: string
+  status: string
+  bandwidth: string
+  discovery_source: string
+  runtime_diff?: 'missing' | 'unexpected'
+}
 
 const graphContainer = ref<HTMLElement>()
-const nodes = ref<any[]>([])
-const edges = ref<any[]>([])
+const fileInput = ref<HTMLInputElement>()
+const nodes = ref<GraphNode[]>([])
+const edges = ref<GraphEdge[]>([])
 const loading = ref(false)
 const discovering = ref(false)
 const discoverResult = ref('')
 const topologyId = ref(0)
+const selectedExcel = ref<File>()
+const importPreview = ref<ImportPreview>()
+const importDialogVisible = ref(false)
+const importing = ref(false)
+const versionsVisible = ref(false)
+const versionsLoading = ref(false)
+const versions = ref<TopologyVersion[]>([])
+const runtimeCheck = ref<RuntimeCheckResult | null>(null)
+
+const baselineEdgeCount = computed(() => edges.value.filter(edge => edge.runtime_diff !== 'unexpected').length)
+const runtimeStatusText = computed(() => ({
+  matched: '运行态与基线一致',
+  different: '检测到运行态差异',
+  partial: '部分设备校验失败',
+}[runtimeCheck.value?.status || 'matched']))
+
+const edgeKey = (source: string, sourceInterface: string, target: string, targetInterface: string) =>
+  [source + ':' + sourceInterface, target + ':' + targetInterface].sort().join('|')
+
+const applyRuntimeDiff = (baseEdges: GraphEdge[], diff?: TopologyRuntimeDiff) => {
+  if (!diff) return baseEdges
+  const missing = new Set(diff.missing.map(link => edgeKey(
+    link.source_device, link.source_interface, link.target_device, link.target_interface,
+  )))
+  const nodeIds = new Map(nodes.value.map(node => [node.label, node.id]))
+  const decorated: GraphEdge[] = baseEdges.map(edge => ({
+    ...edge,
+    runtime_diff: missing.has(edgeKey(edge.source_name, edge.source_interface, edge.target_name, edge.target_interface))
+      ? 'missing' as const
+      : undefined,
+  }))
+  for (const link of diff.unexpected) {
+    const source = nodeIds.get(link.source_device)
+    const target = nodeIds.get(link.target_device)
+    if (!source || !target) continue
+    decorated.push({
+      source,
+      target,
+      source_name: link.source_device,
+      target_name: link.target_device,
+      source_interface: link.source_interface,
+      target_interface: link.target_interface,
+      source_ip: link.source_ip,
+      target_ip: link.target_ip,
+      link_type: 'physical',
+      status: 'up',
+      bandwidth: '',
+      discovery_source: 'lldp',
+      runtime_diff: 'unexpected',
+    })
+  }
+  return decorated
+}
 
 const loadTopology = async () => {
   loading.value = true
   try {
-    const topologies: any = await getTopologies()
+    const topologies = await getTopologies()
     if (!topologies || !topologies.length) return
 
     topologyId.value = topologies[0].id
-    const [devices, links]: any[] = await Promise.all([
+    const [devices, links, latestCheck] = await Promise.all([
       getDevices({ topology_id: topologyId.value }),
-      getTopologyLinks(topologyId.value)
+      getTopologyLinks(topologyId.value),
+      getLatestRuntimeCheck(topologyId.value),
     ])
 
-    nodes.value = devices.map((d: any) => ({
+    nodes.value = devices.map((d: DeviceRecord) => ({
       id: String(d.id),
       label: d.hostname,
       status: d.status,
@@ -49,16 +216,23 @@ const loadTopology = async () => {
       network_role: d.network_role
     }))
 
-    edges.value = links.map((l: any) => ({
+    const names = new Map(devices.map(device => [device.id, device.hostname]))
+    const baseEdges = links.map((l: TopologyLinkRecord) => ({
       source: String(l.source_device_id),
       target: String(l.target_device_id),
+      source_name: names.get(l.source_device_id) || String(l.source_device_id),
+      target_name: names.get(l.target_device_id) || String(l.target_device_id),
       source_interface: l.source_interface,
       target_interface: l.target_interface,
+      source_ip: l.source_ip,
+      target_ip: l.target_ip,
       link_type: l.link_type || 'physical',
       status: l.status,
       bandwidth: l.bandwidth || '',
       discovery_source: l.discovery_source || ''
     }))
+    runtimeCheck.value = latestCheck
+    edges.value = applyRuntimeDiff(baseEdges, latestCheck?.diff)
 
     await nextTick()
     renderGraph()
@@ -77,19 +251,83 @@ const runDiscover = async () => {
   discovering.value = true
   discoverResult.value = ''
   try {
-    const result: any = await discoverTopologyLinks(topologyId.value)
-    discoverResult.value = `发现${result.discovered}条链路，导入${result.imported}条 (${result.ssh_success}台成功/${result.ssh_failed}台失败)`
+    const result = await discoverTopologyLinks(topologyId.value)
+    discoverResult.value = `采集${result.discovered}条运行态链路，未修改基线`
     if (result.errors && result.errors.length) {
       ElMessage.warning(`部分设备发现失败: ${result.errors.length}个错误`)
     }
     await loadTopology()
-    ElMessage.success(`LLDP发现完成: ${result.imported}条链路`)
-  } catch (e: any) {
-    ElMessage.error('LLDP发现失败: ' + (e.message || e))
+    ElMessage.success('运行态校验完成')
+  } catch {
+    ElMessage.error('运行态校验失败')
   } finally {
     discovering.value = false
   }
 }
+
+const selectExcel = () => fileInput.value?.click()
+
+const onExcelSelected = async (event: Event) => {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = ''
+  if (!file || !topologyId.value) return
+  selectedExcel.value = file
+  try {
+    importPreview.value = await validateTopologyImport(topologyId.value, file)
+    importDialogVisible.value = true
+  } catch {
+    ElMessage.error('Excel基线校验失败')
+  }
+}
+
+const confirmImport = async () => {
+  if (!selectedExcel.value || !importPreview.value?.is_valid) return
+  importing.value = true
+  try {
+    await importTopologyBaseline(topologyId.value, selectedExcel.value)
+    importDialogVisible.value = false
+    await loadTopology()
+    ElMessage.success('基线导入完成，已创建新版本')
+  } catch {
+    ElMessage.error('基线导入失败')
+  } finally {
+    importing.value = false
+  }
+}
+
+const openVersions = async () => {
+  if (!topologyId.value) return
+  versionsVisible.value = true
+  versionsLoading.value = true
+  try {
+    versions.value = await getTopologyVersions(topologyId.value)
+  } finally {
+    versionsLoading.value = false
+  }
+}
+
+const rollbackVersion = async (version: number) => {
+  try {
+    await ElMessageBox.confirm(
+      `确认将拓扑基线回滚到 v${version}？系统会先保留当前版本记录。`,
+      '回滚拓扑基线',
+      { type: 'warning', confirmButtonText: '确认回滚', cancelButtonText: '取消' },
+    )
+  } catch {
+    return
+  }
+  await rollbackTopologyVersion(topologyId.value, version)
+  await Promise.all([loadTopology(), openVersions()])
+  ElMessage.success(`已回滚到 v${version}`)
+}
+
+const versionSummary = (version: TopologyVersion) => {
+  const summary = version.summary
+  return `设备 +${summary.added_devices || 0}/-${summary.removed_devices || 0}/改${summary.changed_devices || 0}，链路 +${summary.added_links || 0}/-${summary.removed_links || 0}/改${summary.changed_links || 0}`
+}
+
+const formatTime = (value: string) => new Date(value).toLocaleString('zh-CN', { hour12: false })
 
 // ==================== Hierarchical Layout ====================
 // eNSP拓扑层次结构：骨干层 → 汇聚层 → 接入层 → 边缘层
@@ -105,21 +343,8 @@ interface LayoutNode {
   [key: string]: any
 }
 
-// 设备层次映射（基于eNSP实际拓扑）
-const DEVICE_LAYERS: Record<string, number> = {
-  // 骨干层
-  'BB-1': 0, 'BB-2': 0,
-  // 汇聚层
-  'PB-1': 1, 'PB-2': 1, 'C-1': 1, 'C-2': 1, 'S-1': 1,
-  // 接入层
-  'S-3': 2, 'S-5': 2, 'S-11': 2, 'S-12': 2, 'VPN_RR-1': 2, 'VPN_RR-2': 2,
-  // 边缘层
-  'A_MB_1': 3, 'A_MB_2': 3, 'B_MB_1': 3, 'B_MB_2': 3,
-  'A-BRAS': 3, 'B-BRAS': 3, 'PC-1': 3, 'PC-2': 3,
-}
-
 // 层名称
-const LAYER_NAMES = ['骨干层', '汇聚层', '接入层', '边缘层']
+const LAYER_NAMES = ['核心层', '汇聚层', '接入层', '边缘层']
 
 // 设备类型图标
 const DEVICE_ICONS: Record<string, string> = {
@@ -162,21 +387,14 @@ function computeHierarchicalLayout(
   const unmatched: any[] = []
 
   graphNodes.forEach(n => {
-    const layer = DEVICE_LAYERS[n.label]
-    if (layer !== undefined) {
-      layers[layer].push(n)
-    } else {
-      // 根据设备类型推断层次
-      let inferredLayer = 4
-      if (n.type === 'router') inferredLayer = 0
-      else if (n.type === 'switch_l3') inferredLayer = 1
-      else if (n.type === 'switch_l2') inferredLayer = 2
-      else if (n.type === 'server') inferredLayer = 3
-      else if (n.type === 'firewall') inferredLayer = 3
-
-      if (!layers[inferredLayer]) layers[inferredLayer] = []
-      layers[inferredLayer].push(n)
-    }
+    let layer = 3
+    if (n.network_role === 'core') layer = 0
+    else if (n.network_role === 'aggregation') layer = 1
+    else if (n.network_role === 'access') layer = 2
+    else if (n.type === 'router' || n.type === 'switch_l3') layer = 1
+    else if (n.type === 'switch_l2') layer = 2
+    if (!layers[layer]) layers[layer] = []
+    layers[layer].push(n)
   })
 
   // 未知设备放入第4层
@@ -189,26 +407,13 @@ function computeHierarchicalLayout(
   const nodeSpacing = 140
   const startY = layerSpacing
 
-  // 层内排序（按名称字母序，但保持对称性）
-  const layerOrder: Record<number, string[]> = {
-    0: ['BB-1', 'BB-2'],
-    1: ['PB-1', 'C-1', 'S-1', 'C-2', 'PB-2'],
-    2: ['VPN_RR-1', 'S-3', 'S-5', 'S-11', 'S-12', 'VPN_RR-2'],
-    3: ['A_MB_1', 'B_MB_1', 'A-BRAS', 'PC-1', 'PC-2', 'B-BRAS', 'B_MB_2', 'A_MB_2'],
-  }
-
   Object.keys(layers).forEach(layerStr => {
     const layer = Number(layerStr)
     const layerNodes = layers[layer]
     if (layerNodes.length === 0) return
 
     const y = startY + layer * layerSpacing
-    const order = layerOrder[layer]
-
-    // 按预定义顺序排序
-    const sorted = order
-      ? order.map(name => layerNodes.find(n => n.label === name)).filter(Boolean)
-      : [...layerNodes].sort((a, b) => a.label.localeCompare(b.label))
+    const sorted = [...layerNodes].sort((a, b) => a.label.localeCompare(b.label))
 
     const totalWidth = (sorted.length - 1) * nodeSpacing
     const startX = (width - totalWidth) / 2
@@ -305,7 +510,14 @@ const renderGraph = () => {
     line.setAttribute('y2', String(targetPos.y - offsetY))
 
     // 链路样式
-    if (edge.status !== 'up') {
+    if (edge.runtime_diff === 'missing') {
+      line.setAttribute('stroke', '#d9363e')
+      line.setAttribute('stroke-width', '3')
+      line.setAttribute('stroke-dasharray', '8,4')
+    } else if (edge.runtime_diff === 'unexpected') {
+      line.setAttribute('stroke', '#d97706')
+      line.setAttribute('stroke-width', '3')
+    } else if (edge.status !== 'up') {
       line.setAttribute('stroke', '#d9d9d9')
       line.setAttribute('stroke-width', '2')
       line.setAttribute('stroke-dasharray', '6,4')
@@ -319,6 +531,16 @@ const renderGraph = () => {
     }
 
     edgeGroup.appendChild(line)
+
+    const edgeTitle = document.createElementNS('http://www.w3.org/2000/svg', 'title')
+    edgeTitle.textContent = [
+      `${edge.source_name} ${edge.source_interface} ↔ ${edge.target_name} ${edge.target_interface}`,
+      `互联地址: ${edge.source_ip || '-'} ↔ ${edge.target_ip || '-'}`,
+      `来源: ${edge.discovery_source || '-'}`,
+      edge.runtime_diff === 'missing' ? '运行态差异: 基线链路缺失' : '',
+      edge.runtime_diff === 'unexpected' ? '运行态差异: 发现非基线链路' : '',
+    ].filter(Boolean).join('\n')
+    line.appendChild(edgeTitle)
 
     // 接口标签（中点）
     const midX = (sourcePos.x + targetPos.x) / 2
@@ -576,3 +798,84 @@ onUnmounted(() => {
   resizeObserver = null
 })
 </script>
+
+<style scoped>
+.topology-page {
+  min-width: 0;
+}
+
+.topology-toolbar,
+.runtime-status {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.toolbar-actions,
+.toolbar-counts,
+.runtime-status,
+.preview-counts {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.file-input {
+  display: none;
+}
+
+.runtime-status {
+  justify-content: flex-start;
+  min-height: 36px;
+  padding: 8px 12px;
+  border-left: 3px solid #409eff;
+  background: #f5f7fa;
+  color: #4b5563;
+  font-size: 13px;
+}
+
+.graph-container {
+  width: 100%;
+  height: calc(100vh - 250px);
+  min-height: 480px;
+  border: 1px solid #dcdfe6;
+  border-radius: 6px;
+  background: #fafafa;
+  position: relative;
+  overflow: hidden;
+}
+
+.empty-state {
+  padding: 40px;
+  text-align: center;
+  color: #909399;
+}
+
+.import-preview {
+  display: grid;
+  gap: 16px;
+}
+
+.preview-counts {
+  color: #4b5563;
+}
+
+@media (max-width: 720px) {
+  .topology-toolbar {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .toolbar-actions {
+    width: 100%;
+  }
+
+  .graph-container {
+    height: 68vh;
+    min-height: 520px;
+  }
+}
+</style>

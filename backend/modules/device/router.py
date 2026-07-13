@@ -1,5 +1,5 @@
 """设备管理模块路由"""
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
 from sqlalchemy.ext.asyncio import AsyncSession
 from typing import Optional
 from core.database import get_async_session
@@ -7,6 +7,8 @@ from core.dependencies import get_current_user
 from modules.device.service import DeviceService, TopologyService
 from modules.device.schemas import DeviceCreate, DeviceUpdate, DeviceResponse, TopologyCreate, TopologyResponse, TopologyLinkResponse, TopologyLinkCreate
 from modules.device.models import DeviceStatus
+from modules.device.baseline_service import TopologyBaselineService
+from modules.auth.service import AuditService
 
 router = APIRouter(tags=["设备管理"])
 
@@ -113,6 +115,122 @@ async def get_topology_links(topology_id: int, db: AsyncSession = Depends(get_as
     return await TopologyService.get_links(db, topology_id)
 
 
+async def _read_excel(file: UploadFile) -> bytes:
+    if not (file.filename or "").lower().endswith(".xlsx"):
+        raise HTTPException(status_code=400, detail="仅支持.xlsx文件")
+    content = await file.read()
+    if not content or len(content) > 10 * 1024 * 1024:
+        raise HTTPException(status_code=400, detail="Excel文件不能为空且不能超过10MB")
+    return content
+
+
+@router.post("/topologies/{topology_id}/imports/validate")
+async def validate_topology_import(
+    topology_id: int,
+    file: UploadFile = File(...),
+    db: AsyncSession = Depends(get_async_session),
+    current_user: dict = Depends(get_current_user),
+):
+    if current_user["role"] != "admin":
+        raise HTTPException(status_code=403, detail="需要管理员权限")
+    try:
+        preview = await TopologyBaselineService.preview(db, topology_id, await _read_excel(file))
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    result = preview.model_dump()
+    result["device_count"] = preview.device_count
+    result["link_count"] = preview.link_count
+    return result
+
+
+@router.post("/topologies/{topology_id}/imports")
+async def import_topology_baseline(
+    topology_id: int,
+    confirm: bool = Query(False),
+    file: UploadFile = File(...),
+    db: AsyncSession = Depends(get_async_session),
+    current_user: dict = Depends(get_current_user),
+):
+    if current_user["role"] != "admin":
+        raise HTTPException(status_code=403, detail="需要管理员权限")
+    if not confirm:
+        raise HTTPException(status_code=409, detail="导入前必须确认")
+    try:
+        result = await TopologyBaselineService.import_workbook(
+            db,
+            topology_id,
+            await _read_excel(file),
+            file.filename or "baseline.xlsx",
+            current_user["user_id"],
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    await AuditService.log(
+        db,
+        current_user["user_id"],
+        current_user["username"],
+        "device",
+        "topology_baseline_import",
+        "topology",
+        str(topology_id),
+        {"version": result["version"], "device_count": result["device_count"], "link_count": result["link_count"]},
+    )
+    return result
+
+
+@router.get("/topologies/{topology_id}/versions")
+async def list_topology_versions(
+    topology_id: int,
+    db: AsyncSession = Depends(get_async_session),
+    current_user: dict = Depends(get_current_user),
+):
+    return await TopologyBaselineService.list_versions(db, topology_id)
+
+
+@router.get("/topologies/{topology_id}/versions/{version}/diff")
+async def diff_topology_version(
+    topology_id: int,
+    version: int,
+    db: AsyncSession = Depends(get_async_session),
+    current_user: dict = Depends(get_current_user),
+):
+    try:
+        return await TopologyBaselineService.diff_version(db, topology_id, version)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.post("/topologies/{topology_id}/versions/{version}/rollback")
+async def rollback_topology_version(
+    topology_id: int,
+    version: int,
+    confirm: bool = Query(False),
+    db: AsyncSession = Depends(get_async_session),
+    current_user: dict = Depends(get_current_user),
+):
+    if current_user["role"] != "admin":
+        raise HTTPException(status_code=403, detail="需要管理员权限")
+    if not confirm:
+        raise HTTPException(status_code=409, detail="回滚前必须确认")
+    try:
+        result = await TopologyBaselineService.rollback(
+            db, topology_id, version, current_user["user_id"]
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    await AuditService.log(
+        db,
+        current_user["user_id"],
+        current_user["username"],
+        "device",
+        "topology_baseline_rollback",
+        "topology",
+        str(topology_id),
+        {"version": result["version"], "rollback_of_version": version},
+    )
+    return result
+
+
 @router.post("/topologies/{topology_id}/discover")
 async def discover_topology_links(topology_id: int, db: AsyncSession = Depends(get_async_session), current_user: dict = Depends(get_current_user)):
     """LLDP自动发现拓扑链路 - SSH连接所有设备执行display lldp neighbor brief，解析结果更新拓扑"""
@@ -125,6 +243,15 @@ async def discover_topology_links(topology_id: int, db: AsyncSession = Depends(g
         raise HTTPException(status_code=404, detail=str(e))
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"LLDP发现失败: {str(e)}")
+
+
+@router.get("/topologies/{topology_id}/runtime-checks/latest")
+async def get_latest_topology_runtime_check(
+    topology_id: int,
+    db: AsyncSession = Depends(get_async_session),
+    current_user: dict = Depends(get_current_user),
+):
+    return await TopologyService.get_latest_runtime_check(db, topology_id)
 
 
 @router.post("/topologies/{topology_id}/links")
@@ -152,68 +279,8 @@ async def create_topology_link(topology_id: int, data: TopologyLinkCreate, db: A
 
 @router.post("/topologies/{topology_id}/links/bulk-import")
 async def bulk_import_topology_links(topology_id: int, db: AsyncSession = Depends(get_async_session), current_user: dict = Depends(get_current_user)):
-    """批量导入拓扑链路 - 从预定义的互联关系数据导入"""
-    if current_user["role"] not in ["admin"]:
-        raise HTTPException(status_code=403, detail="需要管理员权限")
-
-    # 检查是否已有链路
-    existing = await TopologyService.get_links(db, topology_id)
-    if existing:
-        return {"message": f"拓扑已有{len(existing)}条链路，跳过导入", "imported": 0}
-
-    # 获取所有设备，建立 hostname -> id 映射
-    from sqlalchemy import select
-    from modules.device.models import Device
-    result = await db.execute(select(Device).where(Device.topology_id == topology_id))
-    devices = {d.hostname: d.id for d in result.scalars().all()}
-
-    # 预定义的互联关系（原始27条）
-    links_data = [
-        ("BB-1", "GE3/0/0", "BB-2", "GE3/0/0"),
-        ("BB-1", "GE3/0/1", "PB-1", "GE3/0/1"),
-        ("BB-1", "GE3/0/2", "C-1", "GE3/0/2"),
-        ("BB-2", "GE3/0/1", "PB-2", "GE3/0/1"),
-        ("BB-2", "GE3/0/2", "C-2", "GE3/0/2"),
-        ("PB-1", "GE3/0/0", "PB-2", "GE3/0/0"),
-        ("PB-1", "GE3/0/2", "A_MB_1", "GE3/0/2"),
-        ("PB-1", "GE3/0/3", "B_MB_1", "GE3/0/3"),
-        ("PB-1", "GE3/0/4", "PC-1", "GE3/0/4"),
-        ("PB-1", "GE3/0/5", "VPN_RR-1", "GE3/0/5"),
-        ("PB-2", "GE3/0/2", "A_MB_2", "GE3/0/2"),
-        ("PB-2", "GE3/0/3", "B_MB_2", "GE3/0/3"),
-        ("PB-2", "GE3/0/4", "PC-2", "GE3/0/4"),
-        ("PB-2", "GE3/0/5", "VPN_RR-2", "GE3/0/5"),
-        ("VPN_RR-1", "GE3/0/0", "VPN_RR-2", "GE3/0/0"),
-        ("A_MB_1", "GE3/0/0", "A_MB_2", "GE3/0/0"),
-        ("A_MB_1", "GE3/0/8", "A-BRAS", "GE3/0/0"),
-        ("A_MB_2", "GE3/0/8", "A-BRAS", "GE3/0/1"),
-        ("B_MB_1", "GE3/0/0", "B_MB_2", "GE3/0/0"),
-        ("B_MB_1", "GE3/0/8", "B-BRAS", "GE3/0/0"),
-        ("B_MB_2", "GE3/0/8", "B-BRAS", "GE3/0/1"),
-        ("PC-1", "GE3/0/0", "PC-2", "GE3/0/0"),
-        ("PC-1", "GE3/0/8", "S-11", "GE1/0/1"),
-        ("PC-2", "GE3/0/8", "S-11", "GE1/0/2"),
-        ("C-1", "GE3/0/0", "C-2", "GE3/0/0"),
-        ("C-1", "GE3/0/8", "S-12", "GE1/0/1"),
-        ("C-2", "GE3/0/8", "S-12", "GE1/0/2"),
-    ]
-
-    imported = 0
-    errors = []
-    for src_name, src_if, tgt_name, tgt_if in links_data:
-        if src_name not in devices:
-            errors.append(f"设备不存在: {src_name}")
-            continue
-        if tgt_name not in devices:
-            errors.append(f"设备不存在: {tgt_name}")
-            continue
-        try:
-            await TopologyService.add_link(db, topology_id, devices[src_name], src_if, devices[tgt_name], tgt_if, "import")
-            imported += 1
-        except Exception as e:
-            errors.append(f"{src_name}<->{tgt_name}: {str(e)}")
-
-    return {"imported": imported, "errors": errors}
+    """Deprecated: static link data is no longer an accepted baseline source."""
+    raise HTTPException(status_code=410, detail="请使用Excel拓扑基线导入接口")
 
 
 @router.delete("/topologies/{topology_id}/links")
@@ -230,54 +297,5 @@ async def delete_all_topology_links(topology_id: int, db: AsyncSession = Depends
 
 @router.post("/topologies/{topology_id}/links/lldp-import")
 async def lldp_import_links(topology_id: int, links: list[dict], db: AsyncSession = Depends(get_async_session), current_user: dict = Depends(get_current_user)):
-    """从LLDP扫描结果导入链路（接受动态数据）"""
-    if current_user["role"] not in ["admin"]:
-        raise HTTPException(status_code=403, detail="需要管理员权限")
-
-    # 获取设备映射
-    from sqlalchemy import select
-    from modules.device.models import Device
-    result = await db.execute(select(Device).where(Device.topology_id == topology_id))
-    devices = {d.hostname: d.id for d in result.scalars().all()}
-
-    # 获取已有链路（去重）
-    existing = await TopologyService.get_links(db, topology_id)
-    existing_keys = set()
-    for l in existing:
-        key1 = "%d:%s-%d:%s" % (l.source_device_id, l.source_interface, l.target_device_id, l.target_interface)
-        key2 = "%d:%s-%d:%s" % (l.target_device_id, l.target_interface, l.source_device_id, l.source_interface)
-        existing_keys.add(key1)
-        existing_keys.add(key2)
-
-    imported = 0
-    skipped = 0
-    errors = []
-    for link in links:
-        src_name = link.get("src") or link.get("source_device")
-        src_intf = link.get("src_intf") or link.get("source_interface")
-        tgt_name = link.get("dst") or link.get("target_device")
-        tgt_intf = link.get("dst_intf") or link.get("target_interface")
-
-        if src_name not in devices:
-            errors.append("设备不存在: %s" % src_name)
-            continue
-        if tgt_name not in devices:
-            errors.append("设备不存在: %s" % tgt_name)
-            continue
-
-        src_id = devices[src_name]
-        tgt_id = devices[tgt_name]
-        key1 = "%d:%s-%d:%s" % (src_id, src_intf, tgt_id, tgt_intf)
-        key2 = "%d:%s-%d:%s" % (tgt_id, tgt_intf, src_id, src_intf)
-        if key1 in existing_keys or key2 in existing_keys:
-            skipped += 1
-            continue
-
-        try:
-            await TopologyService.add_link(db, topology_id, src_id, src_intf, tgt_id, tgt_intf, "lldp")
-            imported += 1
-            existing_keys.add(key1)
-        except Exception as e:
-            errors.append("%s<->%s: %s" % (src_name, tgt_name, str(e)))
-
-    return {"imported": imported, "skipped": skipped, "errors": errors}
+    """Deprecated: LLDP is runtime evidence and must not write the baseline."""
+    raise HTTPException(status_code=410, detail="LLDP结果仅用于运行态差异校验")

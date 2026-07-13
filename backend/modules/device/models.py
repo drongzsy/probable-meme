@@ -117,9 +117,47 @@ class TopologyLink(Base):
     bandwidth = Column(String(32), nullable=True)
     status = Column(String(16), default="up")
     discovery_source = Column(String(32), nullable=True)
+    source_type = Column(String(32), nullable=False, default="baseline")
+    source_ip = Column(String(64), nullable=True)
+    target_ip = Column(String(64), nullable=True)
     created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
     updated_at = Column(DateTime, default=lambda: datetime.now(timezone.utc), onupdate=lambda: datetime.now(timezone.utc))
 
     topology = relationship("Topology", back_populates="links")
     source_device = relationship("Device", foreign_keys=[source_device_id])
     target_device = relationship("Device", foreign_keys=[target_device_id])
+
+
+class TopologyVersion(Base):
+    __tablename__ = "topology_version"
+    __table_args__ = (
+        Index("ix_topology_version_topology", "topology_id", "version"),
+    )
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    topology_id = Column(Integer, ForeignKey("topology.id"), nullable=False)
+    version = Column(Integer, nullable=False)
+    batch_id = Column(String(36), nullable=False)
+    source_name = Column(String(255), nullable=False)
+    source_type = Column(String(32), nullable=False, default="excel")
+    snapshot_json = Column(Text, nullable=False)
+    summary_json = Column(Text, nullable=True)
+    created_by = Column(Integer, ForeignKey("user.id"), nullable=True)
+    rollback_of_id = Column(Integer, ForeignKey("topology_version.id"), nullable=True)
+    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
+
+
+class TopologyRuntimeCheck(Base):
+    __tablename__ = "topology_runtime_check"
+    __table_args__ = (Index("ix_runtime_check_topology", "topology_id", "created_at"),)
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    topology_id = Column(Integer, ForeignKey("topology.id"), nullable=False)
+    version_id = Column(Integer, ForeignKey("topology_version.id"), nullable=True)
+    status = Column(String(16), nullable=False)
+    ssh_success = Column(Integer, default=0)
+    ssh_failed = Column(Integer, default=0)
+    observed_links_json = Column(Text, nullable=False)
+    diff_json = Column(Text, nullable=False)
+    errors_json = Column(Text, nullable=True)
+    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))

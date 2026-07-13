@@ -1,8 +1,8 @@
 # 开发进度追踪
 
-## 当前阶段：V6.0 阶段2已完成并通过审计；阶段3未开始
+## 当前阶段：V6.0 阶段3开发完成；真实基线激活等待用户审计确认
 ## 项目路径：D:\IP仿真工作台项目
-## 最后更新：2026-07-13
+## 最后更新：2026-07-14
 
 ## 文档优先级
 
@@ -42,6 +42,19 @@
 | 2.6 风险与AI建议面板 | 已完成 | 基于离线设备、活动告警、高风险待审批任务生成可执行建议；模型状态独立展示，不读取AI响应正文、不阻塞实时推理。 |
 | 2.7 命令流/日志流面板 | 已完成 | 展示最近审计活动、配置差异总数/任务标记和审计报告入口；空数据时显示明确空态。 |
 
+## 阶段3任务状态
+
+| 任务 | 状态 | 记录 |
+|---|---|---|
+| 3.1 Excel导入模板解析 | 已完成 | 使用 openpyxl 解析真实Excel：21台设备、27条互联关系、27条互联地址；账号、密码、串口密码列被忽略。 |
+| 3.2 导入前校验 | 已完成 | 覆盖必填字段、重复设备/IP、端口缺失、链路不完整和数据库IP冲突。 |
+| 3.3 设备主数据写入 | 已完成 | 按设备名更新或创建 Device，导入快照不包含凭据字段。 |
+| 3.4 拓扑链路写入 | 已完成 | TopologyLink新增 `source_type/source_ip/target_ip`，正式导入写入 baseline/excel 来源。 |
+| 3.5 拓扑版本管理 | 已完成 | 支持批次、版本列表、差异和确认回滚；真实库未执行正式导入或回滚。 |
+| 3.6 LLDP运行态校验 | 已完成 | 复用 Netmiko 只读采集，运行态单独落库，不覆盖TopologyLink；接口别名统一比较。 |
+| 3.7 拓扑页面重构 | 已完成 | 展示基线、运行态状态、缺失/新增链路高亮、Excel预检和版本记录。 |
+| 3.8 SSH只读基线命令 | 已完成 | 按设备类型/型号返回只读命令；禁止配置写入。 |
+
 ## 已修复记录
 
 - `start_services.sh` 不再写死 MySQL/RAG 密码，服务探测不再把密码放入脚本。
@@ -77,6 +90,14 @@
 - 阶段2审计修复回归：`cd backend && .venv/bin/python -m pytest tests/test_system tests/test_monitor tests/test_deploy tests/test_training tests/test_ai_text tests/test_rag_client.py tests/test_dashboard -q`：255 passed，13 warnings。
 - 阶段2审计修复构建：在 `/tmp/ip-sim-frontend-build` 复用项目依赖执行 `npm run build`，`vue-tsc` 与 Vite 均通过，1773 modules transformed，built in 1m 9s。
 - 阶段2审计修复浏览器 QA：1440x900 与 375x812 均显示 SSH 可达、配置差异、审计报告和建议状态；21 节点/49 链路，无横向溢出、无控制台错误；审计报告进入 `/system/audit`。
+- 阶段3真实Excel API预检：21台设备、27条互联关系、27条互联地址、0个问题；敏感列忽略，未执行正式导入。
+- 阶段3LLDP解析回归：提示符/Info尾部过滤、GE/GigabitEthernet别名和Netmiko采集路径均已覆盖；`tests/test_device/test_topology_baseline.py` 为 8 passed、7 warnings。
+- 阶段3eNSP只读校验：Netmiko SSH 21/21，修复后观测37条已知设备邻接、无伪设备、无采集错误；Excel 27条业务互联全部可见，另有10条管理邻接。
+- 运行态审计历史保留：记录1为旧解析器66条噪声结果，记录2为过严规则7条结果，记录3为修复后37条可信结果；未删除历史。
+- 真实数据库保护检查：21台设备、49条TopologyLink、1个拓扑保持不变；阶段3迁移列和版本/运行态表已存在。
+- 阶段3完整后端回归：`cd backend && .venv/bin/python -m pytest tests/test_system tests/test_monitor tests/test_deploy tests/test_training tests/test_ai_text tests/test_rag_client.py tests/test_dashboard tests/test_device -q`：263 passed，13 warnings。
+- 阶段3最终前端构建：`cd sim-frontend && npm run build`：`vue-tsc` 与 Vite 通过，1774 modules transformed，built in 1m 36s。
+- 阶段3浏览器QA：1440x900与375x812均无横向溢出；21设备、49基线链路、SSH 21/21、缺失13/新增1正常显示；版本空态正常；控制台无错误。
 
 ## 遗留说明
 
@@ -86,7 +107,9 @@
 - 当前业务数据库无运行任务、活动告警和审计记录，浏览器验证覆盖其真实空态；有数据状态由聚合 API 测试覆盖。
 - 首页的 LLM/知识库状态表示“已配置/未配置”，阶段2不主动探测慢速外部服务；AnythingLLM/KnowledgeProvider 正式接入仍按后续阶段执行。
 - 13 条测试 warning 均为既有 Pydantic V2 和 `datetime.utcnow()` 弃用提示，本阶段未扩大范围处理。
+- 真实Excel正式导入会将现有49条持久链路替换为Excel的27条业务链路；按用户安全边界未执行，真实拓扑回滚同样未执行。
+- 修复后运行态37条中，Excel定义的27条业务互联全部可见；其余10条为管理邻接。相对旧49条基线仍有13条缺失和1条新增，需在正式导入审计时确认管理链路保留策略。
 
 ## 阶段结论
 
-V6.0 阶段2：首页运维指挥中心已完成并通过审计，必须修复项为 0，具备阶段3技术准入条件。阶段2审计修复尚未形成独立 Git 提交；应先完成本地提交以建立清晰阶段边界，再按用户指令进入阶段3。阶段3当前未开始。
+V6.0 阶段3代码、迁移、自动化测试、真实Excel预检、eNSP只读校验、API联调和浏览器QA已完成。由于用户明确禁止替换现有49条持久链路，阶段3正式运营激活仍等待用户审计确认；在完成真实Excel导入及导入后核验前，不进入阶段4。

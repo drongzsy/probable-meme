@@ -12,7 +12,7 @@ from core.database import Base, get_async_session
 
 # 导入所有模型以确保Base.metadata包含所有表
 from modules.auth.models import User, AuditLog, UserRole
-from modules.device.models import Device, Topology, TopologyLink, DeviceStatus, DeviceType, DeviceVendor, TopologyType
+from modules.device.models import Device, Topology, TopologyLink, TopologyVersion, TopologyRuntimeCheck, DeviceStatus, DeviceType, DeviceVendor, TopologyType
 from modules.deploy.models import DeployTask, ConfigTemplate, ConfigVersion, DeployStatus, ChangeLevel
 from modules.monitor.models import MetricRecord, Alarm, AlarmStatus, MetricType
 from modules.training.models import TrainingLab, TrainingSession, FaultInjection, OperationLog, LabStatus

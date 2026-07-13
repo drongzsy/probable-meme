@@ -1,5 +1,6 @@
 """设备管理模块服务"""
 import asyncio
+import json
 import socket
 from datetime import datetime, timezone
 from sqlalchemy import select
@@ -7,7 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from core.security import credential_encryptor
 from core.config import get_settings
 from core.logger import get_logger
-from modules.device.models import Device, Topology, TopologyLink, DeviceStatus, validate_status_transition
+from modules.device.models import Device, Topology, TopologyLink, TopologyRuntimeCheck, TopologyVersion, DeviceStatus, validate_status_transition
 
 logger = get_logger("topology")
 
@@ -166,149 +167,153 @@ class DeviceService:
 class TopologyService:
     @staticmethod
     async def discover_via_lldp(db: AsyncSession, topology_id: int) -> dict:
-        """SSH连接所有设备执行 display lldp neighbor brief，解析结果，更新topology_link表"""
-        import socket
-        import paramiko
-        import re
-        from modules.device.lldp_parser import parse_lldp_neighbor_brief, build_neighbor_pairs
+        """Collect LLDP runtime state and record differences without changing baseline links."""
+        from modules.device.topology_import import compare_topology_links
 
-        # 获取拓扑下所有设备
         devices = await DeviceService.get_devices_by_topology(db, topology_id)
         if not devices:
-            return {"discovered": 0, "imported": 0, "links": [], "errors": ["拓扑下无设备"]}
+            return {"discovered": 0, "imported": 0, "links": [], "diff": {"missing": [], "unexpected": []}, "errors": ["拓扑下无设备"]}
+
+        collected = await TopologyService._collect_lldp_observations(devices)
+        names = {device.id: device.hostname for device in devices}
+        baseline_links = [
+            {
+                "source_device": names[link.source_device_id],
+                "source_interface": link.source_interface,
+                "target_device": names[link.target_device_id],
+                "target_interface": link.target_interface,
+                "source_ip": link.source_ip,
+                "target_ip": link.target_ip,
+            }
+            for link in await TopologyService.get_links(db, topology_id)
+            if link.source_type == "baseline"
+            and link.link_type != "management"
+            and link.source_device_id in names
+            and link.target_device_id in names
+        ]
+        diff = compare_topology_links(baseline_links, collected["observed_links"])
+        diff_data = diff.model_dump()
+        latest_version = (await db.execute(
+            select(TopologyVersion)
+            .where(TopologyVersion.topology_id == topology_id)
+            .order_by(TopologyVersion.version.desc())
+            .limit(1)
+        )).scalar_one_or_none()
+        status = "partial" if collected["ssh_failed"] else ("different" if diff.has_differences else "matched")
+        check = TopologyRuntimeCheck(
+            topology_id=topology_id,
+            version_id=latest_version.id if latest_version else None,
+            status=status,
+            ssh_success=collected["ssh_success"],
+            ssh_failed=collected["ssh_failed"],
+            observed_links_json=json.dumps(collected["observed_links"], ensure_ascii=False),
+            diff_json=json.dumps(diff_data, ensure_ascii=False),
+            errors_json=json.dumps(collected["errors"], ensure_ascii=False),
+        )
+        db.add(check)
+        await db.commit()
+        logger.info(
+            "lldp_runtime_check_complete",
+            topology_id=topology_id,
+            status=status,
+            observed=len(collected["observed_links"]),
+        )
+        return {
+            "check_id": check.id,
+            "status": status,
+            "discovered": len(collected["observed_links"]),
+            "imported": 0,
+            "ssh_success": collected["ssh_success"],
+            "ssh_failed": collected["ssh_failed"],
+            "links": collected["observed_links"],
+            "diff": diff_data,
+            "errors": collected["errors"],
+        }
+
+    @staticmethod
+    async def _collect_lldp_observations(devices: list) -> dict:
+        from engines.netmiko_exec import NetmikoExecutor
+        from modules.device.lldp_parser import parse_lldp_neighbor_brief, build_neighbor_pairs
+        from modules.device.readonly_commands import get_readonly_commands
 
         settings = get_settings()
-        loop = asyncio.get_event_loop()
+        semaphore = asyncio.Semaphore(settings.topology_concurrent_ssh)
 
-        # 构建 hostname->device 映射
-        hostname_map = {d.hostname: d for d in devices}
+        async def collect(device):
+            async with semaphore:
+                credentials = await DeviceService.get_device_credentials(device)
+                command = next(
+                    item for item in get_readonly_commands(device.device_type.value, device.model)
+                    if "lldp neighbor" in item
+                )
+                executor = NetmikoExecutor(
+                    host=device.mgmt_ip,
+                    port=device.ssh_port,
+                    username=credentials["username"],
+                    password=credentials["password"],
+                    timeout=settings.ssh_connect_timeout,
+                )
+                try:
+                    await executor.connect()
+                    return device.hostname, await executor.send_command(command), None
+                except Exception as exc:
+                    return device.hostname, "", str(exc)
+                finally:
+                    await executor.disconnect()
 
-        # SSH连接每台设备获取LLDP邻居
-        all_neighbors = {}  # hostname -> [neighbor_dicts]
+        results = await asyncio.gather(*(collect(device) for device in devices))
+        neighbors = {}
         errors = []
         ssh_success = 0
-        ssh_failed = 0
-
-        async def _ssh_get_lldp(device):
-            """SSH连接设备执行display lldp neighbor brief"""
-            creds = await DeviceService.get_device_credentials(device)
-            username = creds["username"]
-            password = creds["password"]
-            ip = device.mgmt_ip
-            port = device.ssh_port
-            timeout = settings.ssh_connect_timeout
-
-            def _do_ssh():
-                client = paramiko.SSHClient()
-                client.set_missing_host_key_policy(paramiko.AutoAddPolicy())
-                try:
-                    # 先尝试password认证
-                    try:
-                        client.connect(hostname=ip, port=port, username=username,
-                                       password=password, timeout=timeout,
-                                       allow_agent=False, look_for_keys=False)
-                    except paramiko.AuthenticationException:
-                        # 回退keyboard-interactive（华为路由器）
-                        client.close()
-                        sock = socket.create_connection((ip, port), timeout=timeout)
-                        transport = paramiko.Transport(sock)
-                        transport.connect()
-                        def handler(title, instructions, prompt_list):
-                            return [password] * len(prompt_list)
-                        transport.auth_interactive(username, handler)
-                        if not transport.is_authenticated():
-                            transport.close()
-                            raise paramiko.AuthenticationException("keyboard-interactive认证失败")
-                        client._transport = transport
-
-                    # 执行命令
-                    stdin, stdout, stderr = client.exec_command(
-                        "display lldp neighbor brief", timeout=settings.ssh_command_timeout
-                    )
-                    output = stdout.read().decode("utf-8", errors="replace")
-                    return output
-                finally:
-                    client.close()
-
-            return await loop.run_in_executor(None, _do_ssh)
-
-        # 并发SSH获取LLDP信息
-        sem = asyncio.Semaphore(settings.topology_concurrent_ssh)
-
-        async def _fetch_with_semaphore(device):
-            async with sem:
-                try:
-                    output = await _ssh_get_lldp(device)
-                    return device.hostname, output
-                except Exception as e:
-                    return device.hostname, f"ERROR: {e}"
-
-        tasks = [_fetch_with_semaphore(d) for d in devices]
-        results = await asyncio.gather(*tasks)
-
-        for hostname, output in results:
-            if isinstance(output, str) and output.startswith("ERROR:"):
-                ssh_failed += 1
-                errors.append(f"{hostname}: {output}")
+        known_hostnames = {device.hostname for device in devices}
+        for hostname, output, error in results:
+            if error:
+                errors.append(f"{hostname}: {error}")
                 continue
-            if "Error" in output and "Unrecognized" in output:
-                ssh_failed += 1
-                errors.append(f"{hostname}: LLDP未启用")
-                continue
-            neighbors = parse_lldp_neighbor_brief(output)
-            if neighbors:
-                all_neighbors[hostname] = neighbors
-                ssh_success += 1
-            else:
-                errors.append(f"{hostname}: 无LLDP邻居")
-                ssh_success += 1
-
-        logger.info("lldp_discovery_ssh_done", topology_id=topology_id,
-                     success=ssh_success, failed=ssh_failed, neighbors=len(all_neighbors))
-
-        # 构建链路对（去重）
-        discovered_links = build_neighbor_pairs(all_neighbors)
-
-        # 清空旧链路，导入新链路
-        from sqlalchemy import text
-        await db.execute(text("DELETE FROM topology_link WHERE topology_id=:tid"), {"tid": topology_id})
-        await db.flush()
-
-        imported = 0
-        imported_links = []
-        for link in discovered_links:
-            src_hostname = link["src_dev"]
-            dst_hostname = link["dst_dev"]
-            if src_hostname not in hostname_map or dst_hostname not in hostname_map:
-                errors.append(f"设备不在拓扑中: {src_hostname} -> {dst_hostname}")
-                continue
-
-            new_link = TopologyLink(
-                topology_id=topology_id,
-                source_device_id=hostname_map[src_hostname].id,
-                source_interface=link["src_if"],
-                target_device_id=hostname_map[dst_hostname].id,
-                target_interface=link["dst_if"],
-                link_type=link["link_type"],
-                status="up",
-                discovery_source="lldp",
-            )
-            db.add(new_link)
-            imported += 1
-            imported_links.append(link)
-
-        await db.commit()
-
-        logger.info("lldp_discovery_complete", topology_id=topology_id,
-                     discovered=len(discovered_links), imported=imported)
-
+            ssh_success += 1
+            parsed = [
+                neighbor for neighbor in parse_lldp_neighbor_brief(output)
+                if neighbor["neighbor_device"] in known_hostnames
+            ]
+            if parsed:
+                neighbors[hostname] = parsed
+        observed_links = [
+            {
+                "source_device": link["src_dev"],
+                "source_interface": link["src_if"],
+                "target_device": link["dst_dev"],
+                "target_interface": link["dst_if"],
+                "source_ip": None,
+                "target_ip": None,
+            }
+            for link in build_neighbor_pairs(neighbors)
+        ]
         return {
-            "discovered": len(discovered_links),
-            "imported": imported,
+            "observed_links": observed_links,
             "ssh_success": ssh_success,
-            "ssh_failed": ssh_failed,
-            "links": imported_links,
+            "ssh_failed": len(devices) - ssh_success,
             "errors": errors,
+        }
+
+    @staticmethod
+    async def get_latest_runtime_check(db: AsyncSession, topology_id: int) -> dict | None:
+        check = (await db.execute(
+            select(TopologyRuntimeCheck)
+            .where(TopologyRuntimeCheck.topology_id == topology_id)
+            .order_by(TopologyRuntimeCheck.created_at.desc(), TopologyRuntimeCheck.id.desc())
+            .limit(1)
+        )).scalar_one_or_none()
+        if not check:
+            return None
+        return {
+            "check_id": check.id,
+            "status": check.status,
+            "ssh_success": check.ssh_success,
+            "ssh_failed": check.ssh_failed,
+            "links": json.loads(check.observed_links_json),
+            "diff": json.loads(check.diff_json),
+            "errors": json.loads(check.errors_json or "[]"),
+            "created_at": check.created_at,
         }
 
     @staticmethod

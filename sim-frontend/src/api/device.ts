@@ -1,7 +1,83 @@
 import request from './request'
 
+export interface DeviceRecord {
+  id: number
+  hostname: string
+  mgmt_ip: string
+  status: string
+  device_type: string
+  model?: string
+  network_role?: string
+}
+
+export interface TopologyRecord {
+  id: number
+  name: string
+}
+
+export interface TopologyLinkRecord {
+  id: number
+  source_device_id: number
+  source_interface: string
+  target_device_id: number
+  target_interface: string
+  link_type: string
+  status: string
+  bandwidth?: string
+  discovery_source?: string
+  source_type: string
+  source_ip?: string
+  target_ip?: string
+}
+
+export interface ImportedLink {
+  source_device: string
+  source_interface: string
+  target_device: string
+  target_interface: string
+  source_ip?: string
+  target_ip?: string
+}
+
+export interface TopologyRuntimeDiff {
+  missing: ImportedLink[]
+  unexpected: ImportedLink[]
+}
+
+export interface RuntimeCheckResult {
+  check_id: number
+  status: 'matched' | 'different' | 'partial'
+  discovered: number
+  imported: 0
+  ssh_success: number
+  ssh_failed: number
+  links: ImportedLink[]
+  diff: TopologyRuntimeDiff
+  errors: string[]
+  created_at?: string
+}
+
+export interface ImportPreview {
+  is_valid: boolean
+  device_count: number
+  link_count: number
+  issues: Array<{ code: string; message: string; row?: number }>
+  ignored_sensitive_columns: string[]
+}
+
+export interface TopologyVersion {
+  id: number
+  version: number
+  batch_id: string
+  source_name: string
+  source_type: string
+  summary: Record<string, number>
+  rollback_of_version?: number
+  created_at: string
+}
+
 export const getDevices = (params?: { topology_id?: number; status?: string }) =>
-  request.get('/devices', { params })
+  request.get<DeviceRecord[], DeviceRecord[]>('/devices', { params })
 
 export const getDevice = (id: number) => request.get(`/devices/${id}`)
 
@@ -11,10 +87,40 @@ export const updateDevice = (id: number, data: any) => request.put(`/devices/${i
 
 export const deleteDevice = (id: number) => request.delete(`/devices/${id}`)
 
-export const getTopologies = () => request.get('/topologies')
+export const getTopologies = () => request.get<TopologyRecord[], TopologyRecord[]>('/topologies')
 
 export const createTopology = (data: any) => request.post('/topologies', data)
 
-export const getTopologyLinks = (topologyId: number) => request.get(`/topologies/${topologyId}/links`)
+export const getTopologyLinks = (topologyId: number) =>
+  request.get<TopologyLinkRecord[], TopologyLinkRecord[]>(`/topologies/${topologyId}/links`)
 
-export const discoverTopologyLinks = (topologyId: number) => request.post(`/topologies/${topologyId}/discover`)
+export const discoverTopologyLinks = (topologyId: number) =>
+  request.post<RuntimeCheckResult, RuntimeCheckResult>(`/topologies/${topologyId}/discover`)
+
+export const getLatestRuntimeCheck = (topologyId: number) =>
+  request.get<RuntimeCheckResult | null, RuntimeCheckResult | null>(`/topologies/${topologyId}/runtime-checks/latest`)
+
+const excelForm = (file: File) => {
+  const form = new FormData()
+  form.append('file', file)
+  return form
+}
+
+export const validateTopologyImport = (topologyId: number, file: File) =>
+  request.post<ImportPreview, ImportPreview>(
+    `/topologies/${topologyId}/imports/validate`,
+    excelForm(file),
+  )
+
+export const importTopologyBaseline = (topologyId: number, file: File) =>
+  request.post(`/topologies/${topologyId}/imports`, excelForm(file), {
+    params: { confirm: true },
+  })
+
+export const getTopologyVersions = (topologyId: number) =>
+  request.get<TopologyVersion[], TopologyVersion[]>(`/topologies/${topologyId}/versions`)
+
+export const rollbackTopologyVersion = (topologyId: number, version: number) =>
+  request.post(`/topologies/${topologyId}/versions/${version}/rollback`, undefined, {
+    params: { confirm: true },
+  })
