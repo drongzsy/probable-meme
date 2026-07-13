@@ -14,6 +14,10 @@
           <strong :class="statusClass(summary.services.database.status)">{{ serviceLabel(summary.services.database.status) }}</strong>
         </div>
         <div class="service-item">
+          <span class="service-label">SSH 可达</span>
+          <strong :class="summary.devices.ssh_reachable === summary.devices.total ? 'ok-text' : 'warn-text'">{{ summary.devices.ssh_reachable }} / {{ summary.devices.total }}</strong>
+        </div>
+        <div class="service-item">
           <span class="service-label">模型</span>
           <strong :class="statusClass(summary.services.llm.status)">{{ summary.services.llm.model || serviceLabel(summary.services.llm.status) }}</strong>
         </div>
@@ -108,6 +112,10 @@
                   <span class="task-status" :class="task.status">{{ statusLabel(task.status) }}</span>
                 </div>
                 <strong>{{ task.name }}</strong>
+                <div v-if="task.high_risk || task.has_diff" class="task-flags">
+                  <span v-if="task.high_risk" class="danger-text">高风险</span>
+                  <span v-if="task.has_diff" class="warn-text">配置差异</span>
+                </div>
                 <div class="progress-track"><i :style="{ width: `${task.progress}%` }"></i></div>
               </button>
             </div>
@@ -120,10 +128,10 @@
             </header>
             <div v-if="!summary.risks.items.length" class="healthy-state"><span>✓</span> 当前没有活动风险</div>
             <button v-for="risk in summary.risks.items" :key="risk.title" class="risk-row" @click="router.push(risk.route)">
-              <i :class="risk.level"></i><span><strong>{{ risk.title }}</strong><small>{{ risk.detail }}</small></span><b>›</b>
+              <i :class="risk.level"></i><span><strong>{{ risk.title }}</strong><small>{{ risk.detail }}</small><small class="recommendation">建议：{{ risk.recommendation }}</small></span><b>›</b>
             </button>
             <div class="ai-note">
-              {{ summary.services.llm.status === 'configured' ? '模型已配置；首页仅展示已落库的风险，不阻塞等待实时推理。' : '模型未配置；设备、任务与告警聚合仍可正常使用。' }}
+              {{ summary.services.llm.status === 'configured' ? '模型已配置；当前建议基于已落库状态生成，不阻塞等待实时推理。' : '模型未配置；当前建议由设备、任务与告警状态生成。' }}
             </div>
           </section>
         </aside>
@@ -132,7 +140,11 @@
       <section class="panel activity-panel">
         <header class="panel-header">
           <div><span class="section-kicker">命令流 / 日志流</span><h2>最近执行记录</h2></div>
-          <span class="meta">数据更新于 {{ formatTime(summary.generated_at) }}</span>
+          <div class="panel-actions">
+            <span class="meta">数据更新于 {{ formatTime(summary.generated_at) }}</span>
+            <el-button link type="warning" @click="router.push('/deploy')">配置差异 {{ summary.tasks.with_diff }}</el-button>
+            <el-button link type="primary" @click="router.push('/system/audit')">审计报告</el-button>
+          </div>
         </header>
         <div v-if="!summary.activity.length" class="empty-state compact">暂无审计记录</div>
         <div v-else class="activity-grid">
@@ -151,6 +163,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
+import axios from 'axios'
 import { getDashboardSummary, type DashboardLink, type DashboardNode, type DashboardSummary, type DashboardTask } from '../../api/dashboard'
 
 const router = useRouter()
@@ -198,9 +211,9 @@ const loadSummary = async () => {
   loading.value = true
   error.value = ''
   try {
-    summary.value = await getDashboardSummary() as unknown as DashboardSummary
-  } catch (e: any) {
-    if (e.response?.status !== 401) error.value = '总览数据加载失败，请检查后端服务后重试。'
+    summary.value = await getDashboardSummary()
+  } catch (cause: unknown) {
+    if (!axios.isAxiosError(cause) || cause.response?.status !== 401) error.value = '总览数据加载失败，请检查后端服务后重试。'
   } finally {
     loading.value = false
   }
@@ -210,11 +223,11 @@ const deviceMark = (type: string) => ({ router: 'R', switch_l3: 'L3', switch_l2:
 const serviceLabel = (status: string) => ({ healthy: '正常', configured: '已配置', not_configured: '未配置', unavailable: '不可用' }[status] || status)
 const statusClass = (status: string) => ['healthy', 'configured', 'operational', 'success', 'online'].includes(status) ? 'ok-text' : status === 'not_configured' ? 'muted-text' : 'warn-text'
 const statusLabel = (status: string) => ({ pending: '等待中', validating: '校验中', deploying: '下发中', verifying: '验证中', running: '运行中', in_progress: '进行中', success: '已完成', completed: '已完成', failed: '失败', online: '在线', offline: '离线', unknown: '未知' }[status] || status)
-const taskKindLabel = (kind: string) => ({ deploy: '配置', background: '后台', training: '实训' }[kind] || kind)
+const taskKindLabel = (kind: string) => ({ deploy: '配置', background: '后台', inspection: '巡检', patrol: '巡检', ai: 'AI', llm: 'AI', training: '实训' }[kind] || kind)
 const moduleLabel = (module: string) => ({ device: '设备', deploy: '配置', monitor: '监控', ai: 'AI', auth: '认证', system: '系统', training: '实训' }[module] || module)
 const actionLabel = (action: string) => ({ health_check: '健康检查', login: '用户登录', create: '创建', update: '更新', delete: '删除', deploy: '配置下发' }[action] || action)
 const formatTime = (value: string, onlyTime = false) => new Date(value).toLocaleString('zh-CN', { hour12: false, ...(onlyTime ? { hour: '2-digit', minute: '2-digit', second: '2-digit' } : {}) })
-const openTask = (kind: DashboardTask['kind']) => router.push(kind === 'training' ? '/training' : kind === 'background' ? '/system/tasks' : '/deploy')
+const openTask = (kind: DashboardTask['kind']) => router.push(kind === 'training' ? '/training' : kind === 'deploy' ? '/deploy' : '/system/tasks')
 
 onMounted(() => {
   loadSummary()
@@ -277,6 +290,7 @@ onUnmounted(() => window.clearInterval(clockTimer))
 .task-row { display: block; width: 100%; padding: 10px 0; text-align: left; border: 0; border-bottom: 1px solid #202d39; background: transparent; color: inherit; cursor: pointer; }
 .task-row:hover strong { color: #35c7d7; }
 .task-row strong { display: block; margin: 5px 0 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
+.task-flags { display: flex; gap: 8px; margin: -2px 0 8px; font-size: 9px; }
 .task-topline { display: flex; justify-content: space-between; color: #7f93a6; font-size: 10px; }
 .task-status.failed { color: #ff6b6b; }.task-status.success, .task-status.completed { color: #55d98c; }.task-status.pending { color: #f0b45b; }
 .progress-track { height: 3px; overflow: hidden; background: #263441; }
@@ -284,7 +298,7 @@ onUnmounted(() => window.clearInterval(clockTimer))
 .ai-badge { padding: 3px 7px; border: 1px solid #314459; font-size: 10px; }
 .risk-row { display: grid; grid-template-columns: 8px minmax(0, 1fr) auto; align-items: center; gap: 10px; width: 100%; padding: 10px 0; text-align: left; border: 0; border-bottom: 1px solid #202d39; background: transparent; color: inherit; cursor: pointer; }
 .risk-row i { width: 7px; height: 28px; background: #f0b45b; }.risk-row i.critical { background: #ff6b6b; }
-.risk-row strong, .risk-row small { display: block; }.risk-row strong { font-size: 12px; }.risk-row small { margin-top: 3px; color: #71879a; font-size: 10px; }
+.risk-row strong, .risk-row small { display: block; }.risk-row strong { font-size: 12px; }.risk-row small { margin-top: 3px; color: #71879a; font-size: 10px; }.risk-row .recommendation { color: #9eb1c0; }
 .risk-row b { color: #71879a; font-size: 18px; }
 .healthy-state { padding: 14px 0; color: #55d98c; font-size: 12px; }.healthy-state span { margin-right: 7px; }
 .ai-note { margin-top: 11px; padding: 9px 10px; border-left: 2px solid #35c7d7; background: #121f29; color: #8397a9; font-size: 10px; line-height: 1.6; }

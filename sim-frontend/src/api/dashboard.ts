@@ -33,7 +33,7 @@ export interface DashboardSummary {
   generated_at: string
   environment_name: string
   environment_status: string
-  devices: { total: number; online: number; offline: number; maintenance: number; unknown: number }
+  devices: { total: number; online: number; ssh_reachable: number; offline: number; maintenance: number; unknown: number }
   topology: null | {
     id: number
     name: string
@@ -43,7 +43,7 @@ export interface DashboardSummary {
     nodes: DashboardNode[]
     links: DashboardLink[]
   }
-  tasks: { active: number; pending: number; failed: number; items: DashboardTask[] }
+  tasks: { active: number; pending: number; failed: number; with_diff: number; items: DashboardTask[] }
   alarms: {
     active: number
     critical: number
@@ -64,9 +64,9 @@ export interface DashboardSummary {
   }
   risks: {
     pending_approval: number
-    items: Array<{ level: string; title: string; detail: string; route: string }>
+    items: Array<{ level: string; title: string; detail: string; recommendation: string; route: string }>
   }
   activity: Array<{ id: number; module: string; action: string; result: string; created_at: string }>
 }
 
-export const getDashboardSummary = () => request.get('/dashboard/summary')
+export const getDashboardSummary = () => request.get<DashboardSummary, DashboardSummary>('/dashboard/summary')

@@ -86,6 +86,20 @@ async def test_dashboard_summary_aggregates_operational_state(
                 status=DeployStatus.PENDING,
                 change_level=ChangeLevel.HIGH_RISK,
                 operator_id=user.id,
+                verify_diff="interface GE0/0/1: expected up, actual down",
+                created_at=now,
+            ),
+            BackgroundTask(
+                task_type="inspection",
+                task_name="Dashboard inspection task",
+                status=TaskStatus.RUNNING,
+                progress=50,
+                created_at=now,
+            ),
+            BackgroundTask(
+                task_type="ai",
+                task_name="Dashboard AI task",
+                status=TaskStatus.PENDING,
                 created_at=now,
             ),
             Alarm(
@@ -119,6 +133,7 @@ async def test_dashboard_summary_aggregates_operational_state(
     data = response.json()
     assert data["devices"]["total"] >= 2
     assert data["devices"]["online"] >= 1
+    assert data["devices"]["ssh_reachable"] == data["devices"]["online"]
     assert data["devices"]["offline"] >= 1
     assert data["topology"]["name"] == "Dashboard Test Topology"
     assert data["topology"]["device_count"] == 2
@@ -128,10 +143,17 @@ async def test_dashboard_summary_aggregates_operational_state(
         "dashboard-offline",
     }
     assert data["tasks"]["pending"] >= 1
-    assert any(item["kind"] == "deploy" for item in data["tasks"]["items"])
+    task_kinds = {item["kind"] for item in data["tasks"]["items"]}
+    assert {"deploy", "inspection", "ai"} <= task_kinds
+    assert data["tasks"]["with_diff"] >= 1
+    assert any(
+        item["kind"] == "deploy" and item["has_diff"]
+        for item in data["tasks"]["items"]
+    )
     assert data["alarms"]["active"] >= 1
     assert data["alarms"]["items"][0]["device_name"] == "dashboard-offline"
     assert data["risks"]["pending_approval"] >= 1
+    assert all(item["recommendation"] for item in data["risks"]["items"])
     assert data["services"]["knowledge"]["status"] in {
         "configured",
         "not_configured",

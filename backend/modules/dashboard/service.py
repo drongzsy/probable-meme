@@ -125,7 +125,7 @@ class DashboardService:
         task_items.extend(
             {
                 "id": task.id,
-                "kind": "background",
+                "kind": task.task_type or "background",
                 "name": task.task_name,
                 "status": _value(task.status),
                 "progress": task.progress or 0,
@@ -191,6 +191,7 @@ class DashboardService:
                 "level": "critical",
                 "title": "严重告警待处理",
                 "detail": f"当前有 {critical_count} 条严重告警",
+                "recommendation": "优先进入告警中心确认影响范围并安排处置",
                 "route": "/alarms",
             })
         if offline_count:
@@ -198,6 +199,7 @@ class DashboardService:
                 "level": "warning",
                 "title": "设备离线",
                 "detail": f"当前有 {offline_count} 台设备离线",
+                "recommendation": "复核最近一次 SSH 健康检查和设备管理地址",
                 "route": "/devices",
             })
         if pending_approval:
@@ -205,6 +207,7 @@ class DashboardService:
                 "level": "warning",
                 "title": "高风险变更待审批",
                 "detail": f"当前有 {pending_approval} 项高风险配置任务待确认",
+                "recommendation": "完成审批并核对配置差异后再执行下发",
                 "route": "/deploy",
             })
 
@@ -223,6 +226,7 @@ class DashboardService:
             "devices": {
                 "total": len(devices),
                 "online": device_statuses.count(DeviceStatus.ONLINE.value),
+                "ssh_reachable": device_statuses.count(DeviceStatus.ONLINE.value),
                 "offline": offline_count,
                 "maintenance": device_statuses.count(DeviceStatus.MAINTENANCE.value),
                 "unknown": device_statuses.count(DeviceStatus.UNKNOWN.value),
@@ -232,6 +236,7 @@ class DashboardService:
                 "active": sum(status in active_statuses for status in all_task_statuses),
                 "pending": sum(status in pending_statuses for status in all_task_statuses),
                 "failed": sum(status in failed_statuses for status in all_task_statuses),
+                "with_diff": sum(bool(task.verify_diff) for task in deploy_tasks),
                 "items": task_items,
             },
             "alarms": {

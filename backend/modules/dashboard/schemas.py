@@ -7,6 +7,7 @@ from pydantic import BaseModel
 class DeviceSummary(BaseModel):
     total: int
     online: int
+    ssh_reachable: int
     offline: int
     maintenance: int
     unknown: int
@@ -55,6 +56,7 @@ class TaskSummary(BaseModel):
     active: int
     pending: int
     failed: int
+    with_diff: int
     items: list[TaskItem]
 
 
@@ -90,6 +92,7 @@ class RiskItem(BaseModel):
     level: str
     title: str
     detail: str
+    recommendation: str
     route: str
 
 
