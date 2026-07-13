@@ -46,6 +46,21 @@
 - 旧 SNMP 活动路径扫描：活动源码/脚本中无 `SNMPExecutor`、`snmp_exec`、`pysnmp`、活动 MIB/OID 文档引用。
 - 审计修复验证：`cd backend && timeout 240s .venv/bin/python -m pytest tests/test_ai_text/test_llm_service.py tests/test_deploy/test_vrp_validator.py tests/test_deploy/test_config_verifier.py -q`：67 passed，1 warning。
 
+## 最新复评结论
+
+- Claude 最新复评结论：阶段1完成标准全部满足，阻塞项 0，可进入阶段2。
+- Claude 复评测试汇总：`test_system`、`test_monitor`、`test_deploy`、`test_training`、`test_ai_text`、`test_rag_client` 合计 252 passed，0 failed。
+- Codex 复核意见：认可“阶段1完成、可进入阶段2”的总体结论。
+- Codex 校准点：最终安全修复不只涉及 `backend/modules/ai_text/llm_service.py`，还包括 `backend/tests/test_ai_text/test_llm_service.py` 的回归断言，确保普通 CLI 生成结果不暴露 `raw_commands` / `_raw_commands`。
+- 阶段2准入状态：允许进入阶段2的技术阻塞项已关闭；仍需用户明确授权开始阶段2开发。
+
+## Git 记录
+
+- 阶段1成果已提交：`ba902eb chore: complete V6.0 stage 1 baseline`。
+- 当前仓库提交总数：62。
+- 提交后剩余未跟踪文件：`712重启.txt`，为空的本地临时文件，未纳入阶段1提交。
+- 当前阶段2状态：未开始。
+
 ## 审计入口
 
 - 首先审计 `.claude/progress.md` 与本文档是否一致。
