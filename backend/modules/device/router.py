@@ -5,7 +5,22 @@ from typing import Optional
 from core.database import get_async_session
 from core.dependencies import get_current_user
 from modules.device.service import DeviceService, TopologyService
-from modules.device.schemas import DeviceCreate, DeviceUpdate, DeviceResponse, TopologyCreate, TopologyResponse, TopologyLinkResponse, TopologyLinkCreate
+from modules.device.schemas import (
+    DeviceCreate,
+    DeviceUpdate,
+    DeviceResponse,
+    RuntimeCheckResponse,
+    RuntimeBaselineConfirmationResult,
+    SnapshotDiffResponse,
+    TopologyCreate,
+    TopologyImportPreview,
+    TopologyImportResult,
+    TopologyResponse,
+    TopologyRollbackResult,
+    TopologyVersionResponse,
+    TopologyLinkResponse,
+    TopologyLinkCreate,
+)
 from modules.device.models import DeviceStatus
 from modules.device.baseline_service import TopologyBaselineService
 from modules.auth.service import AuditService
@@ -124,7 +139,7 @@ async def _read_excel(file: UploadFile) -> bytes:
     return content
 
 
-@router.post("/topologies/{topology_id}/imports/validate")
+@router.post("/topologies/{topology_id}/imports/validate", response_model=TopologyImportPreview)
 async def validate_topology_import(
     topology_id: int,
     file: UploadFile = File(...),
@@ -137,13 +152,10 @@ async def validate_topology_import(
         preview = await TopologyBaselineService.preview(db, topology_id, await _read_excel(file))
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
-    result = preview.model_dump()
-    result["device_count"] = preview.device_count
-    result["link_count"] = preview.link_count
-    return result
+    return preview
 
 
-@router.post("/topologies/{topology_id}/imports")
+@router.post("/topologies/{topology_id}/imports", response_model=TopologyImportResult)
 async def import_topology_baseline(
     topology_id: int,
     confirm: bool = Query(False),
@@ -178,7 +190,41 @@ async def import_topology_baseline(
     return result
 
 
-@router.get("/topologies/{topology_id}/versions")
+@router.post(
+    "/topologies/{topology_id}/runtime-checks/{runtime_check_id}/confirm-baseline",
+    response_model=RuntimeBaselineConfirmationResult,
+)
+async def confirm_runtime_topology_baseline(
+    topology_id: int,
+    runtime_check_id: int,
+    confirm: bool = Query(False),
+    db: AsyncSession = Depends(get_async_session),
+    current_user: dict = Depends(get_current_user),
+):
+    if current_user["role"] != "admin":
+        raise HTTPException(status_code=403, detail="需要管理员权限")
+    if not confirm:
+        raise HTTPException(status_code=409, detail="固化基线前必须确认")
+    try:
+        result = await TopologyBaselineService.confirm_runtime_baseline(
+            db, topology_id, runtime_check_id, current_user["user_id"]
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    await AuditService.log(
+        db,
+        current_user["user_id"],
+        current_user["username"],
+        "device",
+        "topology_runtime_baseline_confirmed",
+        "topology",
+        str(topology_id),
+        {"version": result["version"], "runtime_check_id": runtime_check_id, "link_count": result["link_count"]},
+    )
+    return result
+
+
+@router.get("/topologies/{topology_id}/versions", response_model=list[TopologyVersionResponse])
 async def list_topology_versions(
     topology_id: int,
     db: AsyncSession = Depends(get_async_session),
@@ -187,7 +233,7 @@ async def list_topology_versions(
     return await TopologyBaselineService.list_versions(db, topology_id)
 
 
-@router.get("/topologies/{topology_id}/versions/{version}/diff")
+@router.get("/topologies/{topology_id}/versions/{version}/diff", response_model=SnapshotDiffResponse)
 async def diff_topology_version(
     topology_id: int,
     version: int,
@@ -200,7 +246,7 @@ async def diff_topology_version(
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
-@router.post("/topologies/{topology_id}/versions/{version}/rollback")
+@router.post("/topologies/{topology_id}/versions/{version}/rollback", response_model=TopologyRollbackResult)
 async def rollback_topology_version(
     topology_id: int,
     version: int,
@@ -231,7 +277,7 @@ async def rollback_topology_version(
     return result
 
 
-@router.post("/topologies/{topology_id}/discover")
+@router.post("/topologies/{topology_id}/discover", response_model=RuntimeCheckResponse)
 async def discover_topology_links(topology_id: int, db: AsyncSession = Depends(get_async_session), current_user: dict = Depends(get_current_user)):
     """LLDP自动发现拓扑链路 - SSH连接所有设备执行display lldp neighbor brief，解析结果更新拓扑"""
     if current_user["role"] not in ["admin"]:
@@ -245,7 +291,7 @@ async def discover_topology_links(topology_id: int, db: AsyncSession = Depends(g
         raise HTTPException(status_code=500, detail=f"LLDP发现失败: {str(e)}")
 
 
-@router.get("/topologies/{topology_id}/runtime-checks/latest")
+@router.get("/topologies/{topology_id}/runtime-checks/latest", response_model=RuntimeCheckResponse | None)
 async def get_latest_topology_runtime_check(
     topology_id: int,
     db: AsyncSession = Depends(get_async_session),

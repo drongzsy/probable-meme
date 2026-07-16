@@ -1,5 +1,5 @@
 """设备管理模块Schema"""
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, computed_field
 from typing import Optional, List, Literal
 from datetime import datetime
 
@@ -110,6 +110,7 @@ class ImportedLink(BaseModel):
     target_interface: str
     source_ip: Optional[str] = None
     target_ip: Optional[str] = None
+    link_type: Optional[str] = None
 
 
 class ImportIssue(BaseModel):
@@ -124,11 +125,16 @@ class TopologyImportPreview(BaseModel):
     links: List[ImportedLink] = Field(default_factory=list)
     issues: List[ImportIssue] = Field(default_factory=list)
     ignored_sensitive_columns: List[str] = Field(default_factory=list)
+    current_device_count: int = 0
+    current_link_count: int = 0
+    replaced_link_count: int = 0
 
+    @computed_field
     @property
     def device_count(self) -> int:
         return len(self.devices)
 
+    @computed_field
     @property
     def link_count(self) -> int:
         return len(self.links)
@@ -141,3 +147,58 @@ class TopologyDiff(BaseModel):
     @property
     def has_differences(self) -> bool:
         return bool(self.missing or self.unexpected)
+
+
+class SnapshotDiffResponse(BaseModel):
+    added_devices: int = 0
+    removed_devices: int = 0
+    changed_devices: int = 0
+    added_links: int = 0
+    removed_links: int = 0
+    changed_links: int = 0
+
+
+class TopologyImportResult(BaseModel):
+    version: int
+    batch_id: str
+    device_count: int
+    link_count: int
+    diff: SnapshotDiffResponse
+
+
+class RuntimeBaselineConfirmationResult(BaseModel):
+    version: int
+    runtime_check_id: int
+    device_count: int
+    link_count: int
+    diff: SnapshotDiffResponse
+
+
+class TopologyVersionResponse(BaseModel):
+    id: int
+    version: int
+    batch_id: str
+    source_name: str
+    source_type: str
+    summary: SnapshotDiffResponse
+    rollback_of_version: Optional[int] = None
+    created_at: datetime
+
+
+class TopologyRollbackResult(BaseModel):
+    version: int
+    rollback_of_version: int
+    diff: SnapshotDiffResponse
+
+
+class RuntimeCheckResponse(BaseModel):
+    check_id: int
+    status: Literal["matched", "different", "partial"]
+    discovered: int = 0
+    imported: int = 0
+    ssh_success: int
+    ssh_failed: int
+    links: List[ImportedLink] = Field(default_factory=list)
+    diff: TopologyDiff
+    errors: List[str] = Field(default_factory=list)
+    created_at: Optional[datetime] = None

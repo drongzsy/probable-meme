@@ -57,12 +57,23 @@ export interface RuntimeCheckResult {
   created_at?: string
 }
 
+export interface RuntimeBaselineConfirmationResult {
+  version: number
+  runtime_check_id: number
+  device_count: number
+  link_count: number
+  diff: Record<string, number>
+}
+
 export interface ImportPreview {
   is_valid: boolean
   device_count: number
   link_count: number
   issues: Array<{ code: string; message: string; row?: number }>
   ignored_sensitive_columns: string[]
+  current_device_count: number
+  current_link_count: number
+  replaced_link_count: number
 }
 
 export interface TopologyVersion {
@@ -99,6 +110,13 @@ export const discoverTopologyLinks = (topologyId: number) =>
 
 export const getLatestRuntimeCheck = (topologyId: number) =>
   request.get<RuntimeCheckResult | null, RuntimeCheckResult | null>(`/topologies/${topologyId}/runtime-checks/latest`)
+
+export const confirmRuntimeTopologyBaseline = (topologyId: number, runtimeCheckId: number) =>
+  request.post<RuntimeBaselineConfirmationResult, RuntimeBaselineConfirmationResult>(
+    `/topologies/${topologyId}/runtime-checks/${runtimeCheckId}/confirm-baseline`,
+    undefined,
+    { params: { confirm: true } },
+  )
 
 const excelForm = (file: File) => {
   const form = new FormData()

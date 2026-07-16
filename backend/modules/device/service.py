@@ -187,7 +187,6 @@ class TopologyService:
             }
             for link in await TopologyService.get_links(db, topology_id)
             if link.source_type == "baseline"
-            and link.link_type != "management"
             and link.source_device_id in names
             and link.target_device_id in names
         ]
@@ -285,6 +284,7 @@ class TopologyService:
                 "target_interface": link["dst_if"],
                 "source_ip": None,
                 "target_ip": None,
+                "link_type": link["link_type"],
             }
             for link in build_neighbor_pairs(neighbors)
         ]

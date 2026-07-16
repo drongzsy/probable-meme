@@ -1,5 +1,6 @@
 """Topology baseline import, versioning, diff, and rollback services."""
 import json
+from collections import Counter, defaultdict
 from pathlib import Path
 from uuid import uuid4
 
@@ -13,14 +14,16 @@ from modules.device.models import (
     DeviceVendor,
     Topology,
     TopologyLink,
+    TopologyRuntimeCheck,
     TopologyVersion,
 )
 from modules.device.schemas import ImportIssue, TopologyImportPreview
 from modules.device.topology_import import TopologyExcelParser
+from modules.device.lldp_parser import normalize_interface_name
 
 
 def _device_type(hostname: str) -> DeviceType:
-    return DeviceType.SWITCH_L2 if hostname.upper().startswith("S-") else DeviceType.ROUTER
+    return DeviceType.SWITCH_L3 if hostname.upper().startswith("S-") else DeviceType.ROUTER
 
 
 def _network_role(hostname: str) -> str:
@@ -36,6 +39,25 @@ def _canonical_pair(link: dict) -> frozenset[str]:
     return frozenset((link["source_device"], link["target_device"]))
 
 
+def _canonical_link(link: dict) -> tuple:
+    source = (link["source_device"], normalize_interface_name(link["source_interface"]))
+    target = (link["target_device"], normalize_interface_name(link["target_interface"]))
+    source_ip, target_ip = link.get("source_ip"), link.get("target_ip")
+    if target < source:
+        source, target = target, source
+        source_ip, target_ip = target_ip, source_ip
+    return (
+        *source,
+        *target,
+        source_ip,
+        target_ip,
+        link.get("link_type"),
+        link.get("status"),
+        link.get("discovery_source"),
+        link.get("source_type"),
+    )
+
+
 def snapshot_diff(previous: dict | None, current: dict) -> dict:
     if not previous:
         return {
@@ -49,17 +71,28 @@ def snapshot_diff(previous: dict | None, current: dict) -> dict:
 
     old_devices = {item["hostname"]: item for item in previous["devices"]}
     new_devices = {item["hostname"]: item for item in current["devices"]}
-    old_links = {_canonical_pair(item): item for item in previous["links"]}
-    new_links = {_canonical_pair(item): item for item in current["links"]}
+    old_links = defaultdict(Counter)
+    new_links = defaultdict(Counter)
+    for item in previous["links"]:
+        old_links[_canonical_pair(item)][_canonical_link(item)] += 1
+    for item in current["links"]:
+        new_links[_canonical_pair(item)][_canonical_link(item)] += 1
     common_devices = old_devices.keys() & new_devices.keys()
-    common_links = old_links.keys() & new_links.keys()
+    added_links = removed_links = changed_links = 0
+    for pair in old_links.keys() | new_links.keys():
+        old_remaining = old_links[pair] - new_links[pair]
+        new_remaining = new_links[pair] - old_links[pair]
+        changed = min(old_remaining.total(), new_remaining.total())
+        changed_links += changed
+        removed_links += old_remaining.total() - changed
+        added_links += new_remaining.total() - changed
     return {
         "added_devices": len(new_devices.keys() - old_devices.keys()),
         "removed_devices": len(old_devices.keys() - new_devices.keys()),
         "changed_devices": sum(old_devices[key] != new_devices[key] for key in common_devices),
-        "added_links": len(new_links.keys() - old_links.keys()),
-        "removed_links": len(old_links.keys() - new_links.keys()),
-        "changed_links": sum(old_links[key] != new_links[key] for key in common_links),
+        "added_links": added_links,
+        "removed_links": removed_links,
+        "changed_links": changed_links,
     }
 
 
@@ -69,18 +102,30 @@ class TopologyBaselineService:
         if not await db.get(Topology, topology_id):
             raise ValueError(f"拓扑不存在: {topology_id}")
         preview = TopologyExcelParser.parse(content)
-        if not preview.devices:
-            return preview
 
         imported_names = {item.hostname for item in preview.devices}
         imported_ips = {item.mgmt_ip: item.hostname for item in preview.devices}
-        result = await db.execute(select(Device).where(Device.mgmt_ip.in_(imported_ips)))
-        for device in result.scalars():
-            if device.hostname not in imported_names or imported_ips[device.mgmt_ip] != device.hostname:
-                preview.issues.append(ImportIssue(
-                    code="database_ip_conflict",
-                    message=f"管理IP已被其他设备使用: {device.mgmt_ip}",
-                ))
+        if imported_ips:
+            result = await db.execute(select(Device).where(Device.mgmt_ip.in_(imported_ips)))
+            for device in result.scalars():
+                if device.hostname not in imported_names or imported_ips[device.mgmt_ip] != device.hostname:
+                    preview.issues.append(ImportIssue(
+                        code="database_ip_conflict",
+                        message=f"管理IP已被其他设备使用: {device.mgmt_ip}",
+                    ))
+        preview.current_device_count = (await db.execute(
+            select(func.count(Device.id)).where(Device.topology_id == topology_id)
+        )).scalar_one()
+        preview.current_link_count = (await db.execute(
+            select(func.count(TopologyLink.id)).where(TopologyLink.topology_id == topology_id)
+        )).scalar_one()
+        preview.replaced_link_count = (await db.execute(
+            select(func.count(TopologyLink.id)).where(
+                TopologyLink.topology_id == topology_id,
+                TopologyLink.source_type == "baseline",
+                TopologyLink.link_type != "management",
+            )
+        )).scalar_one()
         preview.is_valid = not preview.issues
         return preview
 
@@ -138,7 +183,12 @@ class TopologyBaselineService:
         existing = list((await db.execute(
             select(Device).where(Device.topology_id == topology_id)
         )).scalars())
-        devices = {device.hostname: device for device in existing}
+        snapshot_names = {item["hostname"] for item in snapshot["devices"]}
+        await db.execute(delete(TopologyLink).where(TopologyLink.topology_id == topology_id))
+        for device in existing:
+            if device.hostname not in snapshot_names:
+                await db.delete(device)
+        devices = {device.hostname: device for device in existing if device.hostname in snapshot_names}
         for item in snapshot["devices"]:
             device = devices.get(item["hostname"])
             if device is None:
@@ -160,10 +210,6 @@ class TopologyBaselineService:
             device.notes = item.get("notes")
         await db.flush()
 
-        await db.execute(delete(TopologyLink).where(
-            TopologyLink.topology_id == topology_id,
-            TopologyLink.source_type == "baseline",
-        ))
         for item in snapshot["links"]:
             source = devices.get(item["source_device"])
             target = devices.get(item["target_device"])
@@ -180,7 +226,7 @@ class TopologyBaselineService:
                 link_type=item.get("link_type") or "physical",
                 status=item.get("status") or "up",
                 discovery_source=item.get("discovery_source") or "excel",
-                source_type="baseline",
+                source_type=item.get("source_type") or "baseline",
             ))
         topology = await db.get(Topology, topology_id)
         topology.device_count = len(snapshot["devices"])
@@ -197,6 +243,24 @@ class TopologyBaselineService:
         preview = await TopologyBaselineService.preview(db, topology_id, content)
         if not preview.is_valid:
             raise ValueError("; ".join(issue.message for issue in preview.issues))
+
+        await db.execute(select(Topology).where(Topology.id == topology_id).with_for_update())
+
+        latest = await TopologyBaselineService._latest_version(db, topology_id)
+        previous = json.loads(latest.snapshot_json) if latest else await TopologyBaselineService._snapshot(db, topology_id)
+        if latest is None and (previous["devices"] or previous["links"]):
+            latest = TopologyVersion(
+                topology_id=topology_id,
+                version=1,
+                batch_id=str(uuid4()),
+                source_name="pre-import-baseline",
+                source_type="pre_import",
+                snapshot_json=json.dumps(previous, ensure_ascii=False, sort_keys=True),
+                summary_json=json.dumps(snapshot_diff(None, previous), ensure_ascii=False, sort_keys=True),
+                created_by=user_id,
+            )
+            db.add(latest)
+            await db.flush()
 
         existing = list((await db.execute(
             select(Device).where(Device.topology_id == topology_id)
@@ -244,8 +308,6 @@ class TopologyBaselineService:
         await db.flush()
 
         current = await TopologyBaselineService._snapshot(db, topology_id)
-        latest = await TopologyBaselineService._latest_version(db, topology_id)
-        previous = json.loads(latest.snapshot_json) if latest else None
         diff = snapshot_diff(previous, current)
         version_number = (latest.version + 1) if latest else 1
         version = TopologyVersion(
@@ -259,13 +321,104 @@ class TopologyBaselineService:
             created_by=user_id,
         )
         db.add(version)
-        await db.commit()
+        await db.flush()
         return {
             "version": version_number,
             "batch_id": version.batch_id,
             "device_count": len(preview.devices),
             "link_count": len(preview.links),
             "diff": diff,
+        }
+
+    @staticmethod
+    async def confirm_runtime_baseline(
+        db: AsyncSession,
+        topology_id: int,
+        runtime_check_id: int,
+        user_id: int,
+    ) -> dict:
+        """Promote one complete, user-confirmed eNSP runtime check to the baseline."""
+        check = await db.get(TopologyRuntimeCheck, runtime_check_id)
+        if not check or check.topology_id != topology_id:
+            raise ValueError(f"运行态校验不存在: {runtime_check_id}")
+        if check.version_id:
+            raise ValueError("该运行态校验已固化为基线")
+        if check.ssh_failed or not check.ssh_success:
+            raise ValueError("运行态校验未完成，SSH必须全部成功后才能固化基线")
+
+        await db.execute(select(Topology).where(Topology.id == topology_id).with_for_update())
+        devices = {
+            device.hostname: device
+            for device in (await db.execute(
+                select(Device).where(Device.topology_id == topology_id)
+            )).scalars()
+        }
+        if check.ssh_success != len(devices):
+            raise ValueError("运行态校验设备数与当前拓扑不一致，不能固化基线")
+        observed_links = json.loads(check.observed_links_json)
+        if not observed_links:
+            raise ValueError("运行态校验没有可确认的链路")
+        for link in observed_links:
+            if link.get("source_device") not in devices or link.get("target_device") not in devices:
+                raise ValueError("运行态校验包含当前拓扑未知设备")
+
+        latest = await TopologyBaselineService._latest_version(db, topology_id)
+        previous = json.loads(latest.snapshot_json) if latest else await TopologyBaselineService._snapshot(db, topology_id)
+        if latest is None:
+            previous_version = TopologyVersion(
+                topology_id=topology_id,
+                version=1,
+                batch_id=str(uuid4()),
+                source_name="pre-runtime-confirmation",
+                source_type="pre_runtime_confirmation",
+                snapshot_json=json.dumps(previous, ensure_ascii=False, sort_keys=True),
+                summary_json=json.dumps(snapshot_diff(None, previous), ensure_ascii=False, sort_keys=True),
+                created_by=user_id,
+            )
+            db.add(previous_version)
+            await db.flush()
+            latest = previous_version
+
+        await db.execute(delete(TopologyLink).where(
+            TopologyLink.topology_id == topology_id,
+            TopologyLink.source_type == "baseline",
+        ))
+        for link in observed_links:
+            db.add(TopologyLink(
+                topology_id=topology_id,
+                source_device_id=devices[link["source_device"]].id,
+                source_interface=link["source_interface"],
+                target_device_id=devices[link["target_device"]].id,
+                target_interface=link["target_interface"],
+                source_ip=link.get("source_ip"),
+                target_ip=link.get("target_ip"),
+                link_type=link.get("link_type") or "physical",
+                status="up",
+                discovery_source="ensp",
+                source_type="baseline",
+            ))
+        await db.flush()
+
+        current = await TopologyBaselineService._snapshot(db, topology_id)
+        version = TopologyVersion(
+            topology_id=topology_id,
+            version=latest.version + 1,
+            batch_id=str(uuid4()),
+            source_name=f"ensp-runtime-check-{check.id}",
+            source_type="ensp",
+            snapshot_json=json.dumps(current, ensure_ascii=False, sort_keys=True),
+            summary_json=json.dumps(snapshot_diff(previous, current), ensure_ascii=False, sort_keys=True),
+            created_by=user_id,
+        )
+        db.add(version)
+        await db.flush()
+        check.version_id = version.id
+        return {
+            "version": version.version,
+            "runtime_check_id": check.id,
+            "device_count": len(devices),
+            "link_count": len(observed_links),
+            "diff": snapshot_diff(previous, current),
         }
 
     @staticmethod
@@ -314,10 +467,13 @@ class TopologyBaselineService:
         ))).scalar_one_or_none()
         if not target:
             raise ValueError(f"拓扑版本不存在: {version_number}")
+        await db.execute(select(Topology).where(Topology.id == topology_id).with_for_update())
         latest = await TopologyBaselineService._latest_version(db, topology_id)
         snapshot = json.loads(target.snapshot_json)
         await TopologyBaselineService._restore_snapshot(db, topology_id, snapshot)
         restored = await TopologyBaselineService._snapshot(db, topology_id)
+        if any(snapshot_diff(snapshot, restored).values()):
+            raise ValueError("拓扑回滚结果与目标版本不一致")
         diff = snapshot_diff(json.loads(latest.snapshot_json) if latest else None, restored)
         new_version_number = (latest.version + 1) if latest else 1
         version = TopologyVersion(
@@ -332,7 +488,7 @@ class TopologyBaselineService:
             rollback_of_id=target.id,
         )
         db.add(version)
-        await db.commit()
+        await db.flush()
         return {
             "version": new_version_number,
             "rollback_of_version": version_number,

@@ -123,6 +123,12 @@ class TopologyExcelParser:
                 link = _parse_link_line(line)
                 if link:
                     links.append(link)
+                elif "↔" in line:
+                    issues.append(ImportIssue(
+                        code="missing_interface",
+                        message=f"链路端口缺失或格式错误: {line}",
+                        row=row_number,
+                    ))
 
         address_by_pair: dict[frozenset[str], tuple[str, str, str, str]] = {}
         if "Sheet1" in workbook.sheetnames:

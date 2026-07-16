@@ -1,5 +1,5 @@
 """设备管理模块数据模型"""
-from sqlalchemy import Column, Integer, String, Boolean, DateTime, Text, Float, ForeignKey, Enum as SAEnum, Index
+from sqlalchemy import Column, Integer, String, Boolean, DateTime, Text, Float, ForeignKey, Enum as SAEnum, Index, UniqueConstraint
 from sqlalchemy.orm import relationship
 from datetime import datetime, timezone
 import enum
@@ -131,7 +131,7 @@ class TopologyLink(Base):
 class TopologyVersion(Base):
     __tablename__ = "topology_version"
     __table_args__ = (
-        Index("ix_topology_version_topology", "topology_id", "version"),
+        UniqueConstraint("topology_id", "version", name="uq_topology_version"),
     )
 
     id = Column(Integer, primary_key=True, autoincrement=True)

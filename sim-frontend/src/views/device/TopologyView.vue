@@ -4,6 +4,7 @@
       <div class="toolbar-actions">
         <el-button type="primary" @click="loadTopology" :loading="loading">刷新</el-button>
         <el-button type="success" @click="runDiscover" :loading="discovering">运行态校验</el-button>
+        <el-button v-if="canConfirmRuntimeBaseline" type="warning" @click="confirmRuntimeBaseline">确认eNSP基线</el-button>
         <el-button @click="selectExcel">导入Excel基线</el-button>
         <el-button @click="openVersions">版本记录</el-button>
         <input ref="fileInput" class="file-input" type="file" accept=".xlsx" @change="onExcelSelected">
@@ -38,8 +39,11 @@
           :title="importPreview.is_valid ? '校验通过' : '校验失败'"
         />
         <div class="preview-counts">
-          <span>设备 {{ importPreview.device_count }}</span>
-          <span>互联关系 {{ importPreview.link_count }}</span>
+          <span>设备 {{ importPreview.current_device_count }} → {{ importPreview.device_count }}</span>
+          <span>链路 {{ importPreview.current_link_count }} → {{ importPreview.link_count }}</span>
+          <span v-if="importPreview.replaced_link_count" class="replacement-warning">
+            将替换 {{ importPreview.replaced_link_count }} 条现有基线链路
+          </span>
           <span>已忽略敏感列 {{ importPreview.ignored_sensitive_columns.length }}</span>
         </div>
         <el-table v-if="importPreview.issues.length" :data="importPreview.issues" max-height="260">
@@ -89,6 +93,7 @@ import { ElMessage } from 'element-plus/es/components/message/index'
 import { ElMessageBox } from 'element-plus/es/components/message-box/index'
 import {
   discoverTopologyLinks,
+  confirmRuntimeTopologyBaseline,
   getDevices,
   getLatestRuntimeCheck,
   getTopologies,
@@ -147,6 +152,13 @@ const versionsVisible = ref(false)
 const versionsLoading = ref(false)
 const versions = ref<TopologyVersion[]>([])
 const runtimeCheck = ref<RuntimeCheckResult | null>(null)
+
+const canConfirmRuntimeBaseline = computed(() => Boolean(
+  runtimeCheck.value
+  && runtimeCheck.value.ssh_failed === 0
+  && runtimeCheck.value.ssh_success === nodes.value.length
+  && runtimeCheck.value.links.length,
+))
 
 const baselineEdgeCount = computed(() => edges.value.filter(edge => edge.runtime_diff !== 'unexpected').length)
 const runtimeStatusText = computed(() => ({
@@ -265,6 +277,26 @@ const runDiscover = async () => {
   }
 }
 
+const confirmRuntimeBaseline = async () => {
+  if (!topologyId.value || !runtimeCheck.value || !canConfirmRuntimeBaseline.value) return
+  try {
+    await ElMessageBox.confirm(
+      `将以本次 eNSP 运行态校验的 ${runtimeCheck.value.links.length} 条链路替换当前基线，并创建可回滚版本。`,
+      '确认固化 eNSP 基线',
+      { type: 'warning', confirmButtonText: '确认固化', cancelButtonText: '取消' },
+    )
+  } catch {
+    return
+  }
+  try {
+    const result = await confirmRuntimeTopologyBaseline(topologyId.value, runtimeCheck.value.check_id)
+    await loadTopology()
+    ElMessage.success(`已固化 eNSP 基线 v${result.version}，共 ${result.link_count} 条链路`)
+  } catch {
+    ElMessage.error('eNSP 基线固化失败')
+  }
+}
+
 const selectExcel = () => fileInput.value?.click()
 
 const onExcelSelected = async (event: Event) => {
@@ -302,6 +334,8 @@ const openVersions = async () => {
   versionsLoading.value = true
   try {
     versions.value = await getTopologyVersions(topologyId.value)
+  } catch {
+    ElMessage.error('版本记录加载失败')
   } finally {
     versionsLoading.value = false
   }
@@ -317,9 +351,13 @@ const rollbackVersion = async (version: number) => {
   } catch {
     return
   }
-  await rollbackTopologyVersion(topologyId.value, version)
-  await Promise.all([loadTopology(), openVersions()])
-  ElMessage.success(`已回滚到 v${version}`)
+  try {
+    await rollbackTopologyVersion(topologyId.value, version)
+    await Promise.all([loadTopology(), openVersions()])
+    ElMessage.success(`已回滚到 v${version}`)
+  } catch {
+    ElMessage.error(`回滚到 v${version} 失败`)
+  }
 }
 
 const versionSummary = (version: TopologyVersion) => {
@@ -332,19 +370,39 @@ const formatTime = (value: string) => new Date(value).toLocaleString('zh-CN', { 
 // ==================== Hierarchical Layout ====================
 // eNSP拓扑层次结构：骨干层 → 汇聚层 → 接入层 → 边缘层
 
-interface LayoutNode {
-  id: string
-  label: string
+interface LayoutNode extends GraphNode {
   x: number
   y: number
   layer: number
   layerIndex: number
   layerSize: number
-  [key: string]: any
 }
 
 // 层名称
-const LAYER_NAMES = ['核心层', '汇聚层', '接入层', '边缘层']
+const LAYER_NAMES = ['核心层', '汇聚层', '接入层', '管理层']
+const ROLE_LAYERS: Record<string, number> = {
+  core: 0,
+  core_router: 0,
+  backbone_router: 0,
+  provincial_router: 0,
+  vpn_rr: 0,
+  aggregation: 1,
+  bras: 1,
+  external_router: 1,
+  access: 2,
+  business_switch: 2,
+  management_switch: 3,
+}
+const nodeLayer = (node: GraphNode) => {
+  const roleLayer = node.network_role ? ROLE_LAYERS[node.network_role] : undefined
+  return roleLayer ?? (node.type === 'switch_l2' ? 2 : node.type === 'server' ? 3 : 1)
+}
+const layoutMetrics = (width: number) => {
+  const left = width < 600 ? 50 : 80
+  const right = width >= 900 ? 260 : left
+  const available = Math.max(1, width - left - right)
+  return { left, available, maxColumns: Math.max(1, Math.floor(available / 120) + 1) }
+}
 
 // 设备类型图标
 const DEVICE_ICONS: Record<string, string> = {
@@ -375,57 +433,46 @@ const STATUS_COLORS: Record<string, string> = {
 }
 
 function computeHierarchicalLayout(
-  graphNodes: any[],
-  graphEdges: any[],
+  graphNodes: GraphNode[],
   width: number,
   height: number
 ): LayoutNode[] {
   const result: LayoutNode[] = []
 
-  // 按层分组
-  const layers: Record<number, any[]> = { 0: [], 1: [], 2: [], 3: [] }
-  const unmatched: any[] = []
+  const layers: Record<number, GraphNode[]> = { 0: [], 1: [], 2: [], 3: [] }
 
   graphNodes.forEach(n => {
-    let layer = 3
-    if (n.network_role === 'core') layer = 0
-    else if (n.network_role === 'aggregation') layer = 1
-    else if (n.network_role === 'access') layer = 2
-    else if (n.type === 'router' || n.type === 'switch_l3') layer = 1
-    else if (n.type === 'switch_l2') layer = 2
-    if (!layers[layer]) layers[layer] = []
-    layers[layer].push(n)
+    layers[nodeLayer(n)].push(n)
   })
 
-  // 未知设备放入第4层
-  if (unmatched.length > 0) {
-    layers[4] = unmatched
-  }
+  const { left, available, maxColumns } = layoutMetrics(width)
+  const rows = Object.entries(layers)
+    .filter(([, layerNodes]) => layerNodes.length)
+    .flatMap(([layer, layerNodes]) => {
+      const sorted = [...layerNodes].sort((a, b) => a.label.localeCompare(b.label))
+      const chunks: Array<{ layer: number; nodes: GraphNode[] }> = []
+      for (let index = 0; index < sorted.length; index += maxColumns) {
+        chunks.push({ layer: Number(layer), nodes: sorted.slice(index, index + maxColumns) })
+      }
+      return chunks
+    })
+  const topPadding = 70
+  const bottomPadding = 70
+  const usableHeight = Math.max(1, height - topPadding - bottomPadding)
 
-  const totalLayers = Object.keys(layers).filter(k => layers[Number(k)].length > 0).length
-  const layerSpacing = height / (totalLayers + 1)
-  const nodeSpacing = 140
-  const startY = layerSpacing
-
-  Object.keys(layers).forEach(layerStr => {
-    const layer = Number(layerStr)
-    const layerNodes = layers[layer]
-    if (layerNodes.length === 0) return
-
-    const y = startY + layer * layerSpacing
-    const sorted = [...layerNodes].sort((a, b) => a.label.localeCompare(b.label))
-
-    const totalWidth = (sorted.length - 1) * nodeSpacing
-    const startX = (width - totalWidth) / 2
-
-    sorted.forEach((node, idx) => {
+  rows.forEach((row, rowIndex) => {
+    const y = rows.length === 1
+      ? height / 2
+      : topPadding + rowIndex * (usableHeight / (rows.length - 1))
+    const spacing = row.nodes.length === 1 ? 0 : available / (row.nodes.length - 1)
+    row.nodes.forEach((node, index) => {
       result.push({
         ...node,
-        x: startX + idx * nodeSpacing,
+        x: row.nodes.length === 1 ? left + available / 2 : left + index * spacing,
         y,
-        layer,
-        layerIndex: idx,
-        layerSize: sorted.length,
+        layer: row.layer,
+        layerIndex: index,
+        layerSize: row.nodes.length,
       })
     })
   })
@@ -440,16 +487,24 @@ const renderGraph = () => {
   container.innerHTML = ''
 
   const width = container.clientWidth || 1200
-  const height = container.clientHeight || 600
+  const minimumHeight = container.clientHeight || 600
+  const { maxColumns } = layoutMetrics(width)
+  const layerCounts = nodes.value.reduce<Record<number, number>>((counts, node) => {
+    const layer = nodeLayer(node)
+    counts[layer] = (counts[layer] || 0) + 1
+    return counts
+  }, {})
+  const rowCount = Object.values(layerCounts).reduce((sum, count) => sum + Math.ceil(count / maxColumns), 0)
+  const height = Math.max(minimumHeight, rowCount * 110 + 100)
 
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
   svg.setAttribute('width', '100%')
-  svg.setAttribute('height', '100%')
+  svg.setAttribute('height', String(height))
   svg.setAttribute('viewBox', `0 0 ${width} ${height}`)
   svg.style.background = '#fafafa'
 
   // 计算层次布局
-  const layoutNodes = computeHierarchicalLayout(nodes.value, edges.value, width, height)
+  const layoutNodes = computeHierarchicalLayout(nodes.value, width, height)
 
   // 构建位置映射
   const nodePositions: Record<string, { x: number; y: number }> = {}
@@ -542,30 +597,6 @@ const renderGraph = () => {
     ].filter(Boolean).join('\n')
     line.appendChild(edgeTitle)
 
-    // 接口标签（中点）
-    const midX = (sourcePos.x + targetPos.x) / 2
-    const midY = (sourcePos.y + targetPos.y) / 2
-
-    const labelBg = document.createElementNS('http://www.w3.org/2000/svg', 'rect')
-    const labelText = `${edge.source_interface}↔${edge.target_interface}`
-    const labelWidth = labelText.length * 6 + 8
-    labelBg.setAttribute('x', String(midX - labelWidth / 2))
-    labelBg.setAttribute('y', String(midY - 8))
-    labelBg.setAttribute('width', String(labelWidth))
-    labelBg.setAttribute('height', '16')
-    labelBg.setAttribute('fill', 'rgba(255,255,255,0.9)')
-    labelBg.setAttribute('stroke', '#e8e8e8')
-    labelBg.setAttribute('rx', '3')
-    edgeGroup.appendChild(labelBg)
-
-    const label = document.createElementNS('http://www.w3.org/2000/svg', 'text')
-    label.setAttribute('x', String(midX))
-    label.setAttribute('y', String(midY + 4))
-    label.setAttribute('text-anchor', 'middle')
-    label.setAttribute('font-size', '9')
-    label.setAttribute('fill', '#666')
-    label.textContent = labelText
-    edgeGroup.appendChild(label)
   })
   svg.appendChild(edgeGroup)
 
@@ -656,6 +687,7 @@ const renderGraph = () => {
   // ==================== 图例 ====================
   const legend = document.createElementNS('http://www.w3.org/2000/svg', 'g')
   legend.setAttribute('transform', `translate(${width - 220}, 16)`)
+  if (width < 900) legend.setAttribute('display', 'none')
 
   const legendBg = document.createElementNS('http://www.w3.org/2000/svg', 'rect')
   legendBg.setAttribute('x', '0')
@@ -845,7 +877,7 @@ onUnmounted(() => {
   border-radius: 6px;
   background: #fafafa;
   position: relative;
-  overflow: hidden;
+  overflow: auto;
 }
 
 .empty-state {
@@ -861,6 +893,11 @@ onUnmounted(() => {
 
 .preview-counts {
   color: #4b5563;
+}
+
+.replacement-warning {
+  color: #c45656;
+  font-weight: 600;
 }
 
 @media (max-width: 720px) {
