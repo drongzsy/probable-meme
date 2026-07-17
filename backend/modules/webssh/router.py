@@ -63,6 +63,12 @@ async def webssh_websocket(websocket: WebSocket, device_id: int, token: str = No
             await websocket.close(code=4004)
             return
 
+        from modules.deploy.models import DeviceWriteLock
+        if await db.get(DeviceWriteLock, device_id):
+            await websocket.send_text(json.dumps({"type": "error", "message": "设备存在待执行配置写任务"}))
+            await websocket.close(code=4009)
+            return
+
         credentials = await DeviceService.get_device_credentials(device)
         session_logger = TerminalSessionLogger(user_id=user_id, device_ip=device.mgmt_ip)
         proxy = SSHProxySession(

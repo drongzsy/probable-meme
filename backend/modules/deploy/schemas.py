@@ -43,6 +43,18 @@ class DeployResponse(BaseModel):
     details: list
 
 
+class DeployConfirmRequest(BaseModel):
+    risk_confirm: bool = False
+
+
+class ExecuteResponse(BaseModel):
+    task_id: int
+    device_id: int
+    mode: str
+    steps: list[str] | None = None
+    error_category: str | None = None
+
+
 class TemplateCreate(BaseModel):
     name: str
     description: Optional[str] = None
@@ -82,6 +94,7 @@ class VerifyBatchRequest(BaseModel):
 class TemplateRenderRequest(BaseModel):
     content: str
     variables: Optional[dict] = None
+    declarations: Optional[dict] = None
 
 
 class TemplateValidateRequest(BaseModel):

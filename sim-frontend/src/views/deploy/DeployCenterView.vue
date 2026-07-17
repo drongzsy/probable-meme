@@ -46,9 +46,13 @@
           <el-table-column prop="change_level" label="变更级别" width="100" />
           <el-table-column prop="error_message" label="错误信息" show-overflow-tooltip />
           <el-table-column prop="created_at" label="创建时间" width="180" />
-          <el-table-column label="操作" width="120">
+          <el-table-column label="操作" width="180">
             <template #default="{ row }">
               <el-button type="primary" link @click="handleViewDetail(row)">详情</el-button>
+              <el-button v-if="row.status === 'awaiting_confirmation'" type="warning" link @click="handleTaskConfirmation(row)">确认</el-button>
+              <el-button v-if="row.status === 'awaiting_confirmation' && row.change_level === 'high_risk'" type="danger" link @click="handleTaskConfirmation(row, true)">二次确认</el-button>
+              <el-button v-if="row.status === 'confirmed'" type="success" link @click="handleSimulatedExecution(row)">执行模拟</el-button>
+              <el-button v-if="row.status === 'deploying'" type="primary" link @click="handleVerification(row)">验证报告</el-button>
             </template>
           </el-table-column>
         </el-table>
@@ -115,13 +119,29 @@
           <el-input v-model="templateForm.content" type="textarea" :rows="10" placeholder="输入配置模板..." />
         </el-form-item>
         <el-form-item label="变量">
-          <el-input v-model="templateForm.variables" type="textarea" :rows="3" placeholder='JSON格式，如 {"hostname": "设备名"}' />
+          <el-input v-model="templateForm.variables" type="textarea" :rows="3" placeholder='JSON格式，如 {"hostname": {"required": true}}' />
+        </el-form-item>
+        <el-form-item label="预览变量值">
+          <el-input v-model="previewVariables" type="textarea" :rows="3" placeholder='JSON格式，如 {"hostname": "Router01"}' />
         </el-form-item>
       </el-form>
       <template #footer>
         <el-button @click="showTemplateDialog = false">取消</el-button>
+        <el-button @click="handleTemplatePreview">渲染预览</el-button>
         <el-button type="primary" @click="handleCreateTemplate">确定</el-button>
       </template>
+    </el-dialog>
+    <el-dialog v-model="previewVisible" title="渲染预览" width="600px">
+      <pre>{{ previewContent }}</pre>
+    </el-dialog>
+    <el-dialog v-model="verificationVisible" title="验证报告" width="560px">
+      <el-descriptions :column="1" border>
+        <el-descriptions-item label="任务ID">{{ verificationReport?.task_id }}</el-descriptions-item>
+        <el-descriptions-item label="设备ID">{{ verificationReport?.device_id }}</el-descriptions-item>
+        <el-descriptions-item label="执行模式">{{ verificationReport?.mode }}</el-descriptions-item>
+        <el-descriptions-item label="验证结果">{{ verificationReport?.verification }}</el-descriptions-item>
+        <el-descriptions-item label="处理结果">{{ verificationReport?.result || verificationReport?.rollback }}</el-descriptions-item>
+      </el-descriptions>
     </el-dialog>
   </div>
 </template>
@@ -130,6 +150,7 @@
 import { ref, onMounted } from 'vue'
 import { ElMessage } from 'element-plus/es/components/message/index'
 import request from '../../api/request'
+import { confirmDeployTask, executeDeployTask, renderTemplate, verifyDeployTask } from '../../api/deploy'
 
 const activeTab = ref('deploy')
 const deploying = ref(false)
@@ -137,6 +158,11 @@ const tasksLoading = ref(false)
 const templatesLoading = ref(false)
 const detailDialogVisible = ref(false)
 const showTemplateDialog = ref(false)
+const previewVisible = ref(false)
+const previewContent = ref('')
+const previewVariables = ref('')
+const verificationVisible = ref(false)
+const verificationReport = ref<any>(null)
 
 // 设备列表
 const devices = ref<any[]>([])
@@ -280,6 +306,51 @@ const handleCreateTemplate = async () => {
     loadTemplates()
   } catch (error: any) {
     ElMessage.error(error.response?.data?.detail || '创建失败')
+  }
+}
+
+const handleTemplatePreview = async () => {
+  try {
+    const variables = previewVariables.value ? JSON.parse(previewVariables.value) : {}
+    const payload: any = { content: templateForm.value.content, variables }
+    if (templateForm.value.variables) {
+      payload.declarations = JSON.parse(templateForm.value.variables)
+    }
+    const res: any = await renderTemplate(payload)
+    previewContent.value = res.rendered
+    previewVisible.value = true
+  } catch (error: any) {
+    ElMessage.error(error.response?.data?.detail || '渲染预览失败')
+  }
+}
+
+const handleTaskConfirmation = async (task: any, riskConfirm = false) => {
+  try {
+    await confirmDeployTask(task.id, riskConfirm)
+    ElMessage.success(riskConfirm ? '高风险二次确认完成' : '任务已确认')
+    loadTasks()
+  } catch (error: any) {
+    ElMessage.error(error.response?.data?.detail || '确认失败')
+  }
+}
+
+const handleSimulatedExecution = async (task: any) => {
+  try {
+    await executeDeployTask(task.id)
+    ElMessage.success('模拟执行完成')
+    loadTasks()
+  } catch (error: any) {
+    ElMessage.error(error.response?.data?.detail || '模拟执行失败')
+  }
+}
+
+const handleVerification = async (task: any) => {
+  try {
+    verificationReport.value = await verifyDeployTask(task.id)
+    verificationVisible.value = true
+    await loadTasks()
+  } catch (error: any) {
+    ElMessage.error(error.response?.data?.detail || '验证失败')
   }
 }
 

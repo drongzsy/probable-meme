@@ -1,25 +1,24 @@
 """配置下发模块路由"""
 import json
 from fastapi import APIRouter, Depends, HTTPException, Query
-from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 from core.database import get_async_session
 from core.dependencies import get_current_user, require_role
 from core.logger import get_logger
 from modules.deploy.service import DeployService
-from modules.deploy.deploy_transaction import DeployTransactionManager
-from modules.deploy.config_verifier import ConfigVerifier
 from modules.deploy.config_template_engine import ConfigTemplateEngine, TemplateRenderError
 from modules.deploy.models import DeployTask, DeployStatus, ChangeLevel, ConfigTemplate, ConfigVersion
 from modules.deploy.schemas import (
     DeployRequest, DeployResponse, TemplateCreate, TemplateResponse,
     ConfigVersionResponse, VerifyBatchRequest, TemplateRenderRequest,
-    TemplateValidateRequest, ConfigValidateRequest,
+    TemplateValidateRequest, ConfigValidateRequest, DeployConfirmRequest,
 )
 from modules.deploy.vrp_validator import VRPValidator
+from modules.auth.service import AuditService
 from modules.device.models import Device
-from modules.device.service import DeviceService
+from core.exceptions import DeviceLockError
+from modules.deploy.schemas import ExecuteResponse
 
 logger = get_logger("deploy")
 router = APIRouter(tags=["配置下发"])
@@ -30,13 +29,42 @@ async def create_deploy(data: DeployRequest, db: AsyncSession = Depends(get_asyn
     """创建配置下发任务"""
     try:
         change_level = ChangeLevel(data.change_level)
-        result = await DeployService.create_deploy_task(
+        result = await DeployService.create_pending_tasks(
             db, data.device_ids, data.config_content, data.template_id,
             change_level, data.engine, current_user["user_id"]
         )
         return result
     except ValueError as e:
         raise HTTPException(status_code=422, detail=str(e))
+
+
+@router.post("/deploy/tasks/{task_id}/confirm")
+async def confirm_deploy_task(task_id: int, data: DeployConfirmRequest, db: AsyncSession = Depends(get_async_session), current_user: dict = Depends(get_current_user)):
+    try:
+        task = await DeployService.confirm_task(db, task_id, current_user, data.risk_confirm)
+        return {"task_id": task.id, "status": task.status.value}
+    except DeviceLockError as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc))
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+
+
+@router.post("/deploy/tasks/{task_id}/execute", response_model=ExecuteResponse)
+async def execute_deploy_task(
+    task_id: int,
+    db: AsyncSession = Depends(get_async_session),
+    current_user: dict = Depends(get_current_user),
+):
+    """执行已确认且持锁的任务；默认模拟执行。"""
+    try:
+        result = await DeployService.execute_task(db, task_id, current_user)
+        return result
+    except ValueError as exc:
+        detail = str(exc)
+        status = 409 if "锁" in detail or "状态" in detail else 422
+        raise HTTPException(status_code=status, detail=detail)
 
 
 @router.get("/deploy/tasks")
@@ -77,10 +105,15 @@ async def list_config_versions(device_id: int = None, db: AsyncSession = Depends
 @router.post("/config-templates", response_model=TemplateResponse)
 async def create_template(data: TemplateCreate, db: AsyncSession = Depends(get_async_session), current_user: dict = Depends(get_current_user)):
     """创建配置模板"""
+    errors = ConfigTemplateEngine().validate_variables(data.content, data.variables)
+    if errors:
+        raise HTTPException(status_code=422, detail="; ".join(errors))
     template = ConfigTemplate(name=data.name, description=data.description, content=data.content, variables=data.variables, category=data.category, created_by=current_user["user_id"])
     db.add(template)
     await db.commit()
     await db.refresh(template)
+    detail = json.dumps({"template_name": template.name, "variable_names": sorted((data.variables or {}).keys())}, ensure_ascii=False)[:1000]
+    await AuditService.log(db, current_user["user_id"], current_user.get("username", ""), "deploy", "template_created", "config_template", str(template.id), {"summary": detail})
     return template
 
 
@@ -94,14 +127,7 @@ async def list_templates(db: AsyncSession = Depends(get_async_session), current_
 @router.post("/deploy/validate")
 async def validate_config(data: ConfigValidateRequest, current_user: dict = Depends(get_current_user)):
     """校验配置内容"""
-    validator = VRPValidator()
-    results = validator.validate(data.config_content, data.device_model)
-    failures = [r for r in results if not r["passed"]]
-    return {
-        "valid": len(failures) == 0,
-        "errors": [f["message"] for f in failures],
-        "details": results
-    }
+    return VRPValidator().assess(data.config_content, data.device_model)
 
 
 @router.get("/config-versions/compare")
@@ -129,47 +155,8 @@ async def compare_versions(version1: int, version2: int, db: AsyncSession = Depe
 
 @router.post("/config-versions/{version_id}/rollback")
 async def rollback_version(version_id: int, db: AsyncSession = Depends(get_async_session), current_user: dict = Depends(get_current_user)):
-    """回滚到指定配置版本"""
-    version = await db.get(ConfigVersion, version_id)
-    if not version:
-        raise HTTPException(status_code=404, detail="版本不存在")
-
-    # 获取设备信息
-    device = await db.get(Device, version.device_id)
-    if not device:
-        raise HTTPException(status_code=404, detail="设备不存在")
-
-    try:
-        # 执行回滚
-        credentials = await DeviceService.get_device_credentials(device)
-        from engines.netmiko_exec import NetmikoExecutor
-        executor = NetmikoExecutor(
-            host=device.mgmt_ip,
-            username=credentials["username"],
-            password=credentials["password"]
-        )
-        await executor.connect()
-        try:
-            await executor.send_config_set(version.config_snapshot.splitlines())
-            await executor.save_config()
-        finally:
-            await executor.disconnect()
-
-        # 记录回滚操作
-        new_version = ConfigVersion(
-            device_id=device.id,
-            version_number=version.version_number + 1,
-            config_snapshot=version.config_snapshot,
-            change_description=f"回滚到版本 V{version.version_number}",
-            created_by=current_user["user_id"]
-        )
-        db.add(new_version)
-        await db.commit()
-
-        return {"message": "回滚成功", "new_version": new_version.version_number}
-    except Exception as e:
-        logger.error(f"Rollback failed for version {version_id}: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail="回滚操作失败，请联系管理员")
+    """旧版本回滚入口在阶段4中禁用，避免绕过当前任务的锁和授权校验。"""
+    raise HTTPException(status_code=409, detail="请通过受控部署任务验证流程执行回滚")
 
 
 # ── P3-D2: 事务下发 + SSE + 验证 + 模板引擎 ──────────────────────────
@@ -181,19 +168,8 @@ async def create_transaction_deploy(
     db: AsyncSession = Depends(get_async_session),
     current_user: dict = Depends(require_role("admin", "user")),
 ):
-    """事务性配置下发（SELECT FOR UPDATE行锁 + 分批 + 自动回滚）"""
-    try:
-        change_level = ChangeLevel(data.change_level)
-        results = {}
-        async for event in DeployTransactionManager.execute_batch_deploy(
-            db, data.device_ids, data.config_content, data.template_id,
-            change_level, data.engine, current_user["user_id"],
-        ):
-            if event["type"] == "transaction_complete":
-                results = event
-        return results
-    except ValueError as e:
-        raise HTTPException(status_code=422, detail=str(e))
+    """旧事务下发入口在阶段4中禁用，避免绕过确认、写锁和服务端模拟开关。"""
+    raise HTTPException(status_code=409, detail="请使用受控部署任务流程")
 
 
 @router.post("/deploy/transaction/stream")
@@ -202,25 +178,8 @@ async def stream_deploy_progress(
     db: AsyncSession = Depends(get_async_session),
     current_user: dict = Depends(require_role("admin", "user")),
 ):
-    """SSE推送配置下发进度（POST接收配置内容，避免查询字符串泄露）"""
-    change_lvl = ChangeLevel(data.change_level)
-
-    async def event_generator():
-        async for event in DeployTransactionManager.execute_batch_deploy(
-            db, data.device_ids, data.config_content, data.template_id,
-            change_lvl, data.engine, current_user["user_id"],
-        ):
-            yield f"data: {json.dumps(event, ensure_ascii=False)}\n\n"
-
-    return StreamingResponse(
-        event_generator(),
-        media_type="text/event-stream",
-        headers={
-            "Cache-Control": "no-cache",
-            "Connection": "keep-alive",
-            "X-Accel-Buffering": "no",
-        },
-    )
+    """旧事务SSE入口同样禁用，防止以流式接口绕过受控部署链路。"""
+    raise HTTPException(status_code=409, detail="请使用受控部署任务流程")
 
 
 @router.post("/deploy/tasks/{task_id}/verify")
@@ -231,17 +190,10 @@ async def verify_deploy_task(
 ):
     """验证单个下发任务的配置一致性（双写验证）"""
     try:
-        result = await ConfigVerifier.verify_deploy(db, task_id)
-        return {
-            "device_id": result.device_id,
-            "hostname": result.hostname,
-            "task_id": result.task_id,
-            "verified": result.verified,
-            "diff": result.diff,
-            "error": result.error,
-        }
+        return await DeployService.verify_task(db, task_id, current_user)
     except ValueError as e:
-        raise HTTPException(status_code=422, detail=str(e))
+        detail = str(e)
+        raise HTTPException(status_code=409 if "锁" in detail or "状态" in detail else 422, detail=detail)
 
 
 @router.post("/deploy/tasks/verify-batch")
@@ -251,23 +203,13 @@ async def verify_deploy_batch(
     current_user: dict = Depends(get_current_user),
 ):
     """批量验证下发任务"""
-    results = await ConfigVerifier.verify_batch(db, data.task_ids)
-    return [
-        {
-            "device_id": r.device_id,
-            "hostname": r.hostname,
-            "task_id": r.task_id,
-            "verified": r.verified,
-            "diff": r.diff,
-            "error": r.error,
-        }
-        for r in results
-    ]
+    return [await DeployService.verify_task(db, task_id, current_user) for task_id in data.task_ids]
 
 
 @router.post("/config-templates/render")
 async def render_template(
     data: TemplateRenderRequest,
+    db: AsyncSession = Depends(get_async_session),
     current_user: dict = Depends(get_current_user),
 ):
     """渲染配置模板"""
@@ -276,9 +218,15 @@ async def render_template(
     if not valid:
         raise HTTPException(status_code=422, detail=errors)
 
+    errors = engine.validate_variables(data.content, data.declarations, data.variables)
+    if errors:
+        raise HTTPException(status_code=422, detail="; ".join(errors))
+
     try:
         rendered = engine.render(data.content, data.variables)
-        return {"rendered": rendered, "variables_used": engine.extract_variables(data.content)}
+        detail = json.dumps({"variable_names": engine.extract_variables(data.content)}, ensure_ascii=False)[:1000]
+        await AuditService.log(db, current_user["user_id"], current_user.get("username", ""), "deploy", "template_previewed", "config_template", None, {"summary": detail})
+        return {"rendered": rendered, "variables_used": engine.extract_variables(data.content), "validation_errors": []}
     except TemplateRenderError as e:
         raise HTTPException(status_code=422, detail=str(e))
 

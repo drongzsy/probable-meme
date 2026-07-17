@@ -86,6 +86,9 @@ class Settings(BaseSettings):
     rag_jwt_token: str = ""
     rag_default_kb_id: str = "1"
 
+    # 4D 受控下发
+    deploy_simulate_only: bool = True
+
     # CORS
     cors_origins: str = "http://localhost:5173,http://localhost:3000,http://127.0.0.1:5173"
 

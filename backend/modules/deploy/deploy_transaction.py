@@ -82,18 +82,12 @@ class DeployTransactionManager:
         change_level: ChangeLevel,
     ) -> None:
         """下发前校验：高危命令 + VRP四层校验"""
-        high_risk = VRPValidator.check_high_risk_commands(config_content)
-        if high_risk and change_level != ChangeLevel.EMERGENCY:
-            raise ValueError(f"检测到高危命令: {high_risk}，仅紧急变更允许执行")
-
         validator = VRPValidator()
         for device in devices:
-            results = validator.validate(config_content, device.model or "unknown")
-            failures = [r for r in results if not r["passed"]]
-            if failures:
-                raise ValueError(
-                    f"设备 {device.hostname} VRP校验失败: {failures}"
-                )
+            report = validator.assess(config_content, device.model or "unknown")
+            if not report["deploy_allowed"]:
+                reason = "需要人工确认" if report["requires_confirmation"] else "命令被阻断"
+                raise ValueError(f"设备 {device.hostname} 配置{reason}: {report['errors']}")
 
     @staticmethod
     async def execute_batch_deploy(

@@ -119,7 +119,7 @@ class TestValidatePreconditions:
 
     @pytest.mark.asyncio
     async def test_validate_passes(self):
-        config = "sysname Router01"
+        config = "interface LoopBack0"
         devices = [FakeDevice(id=1, hostname="R1", mgmt_ip="10.0.0.1", status=DeviceStatus.ONLINE)]
         await DeployTransactionManager.validate_preconditions(
             config, devices, ChangeLevel.DAILY
@@ -129,21 +129,19 @@ class TestValidatePreconditions:
     async def test_validate_high_risk_blocks_daily(self):
         config = "reset ip routing-table"
         devices = [FakeDevice(id=1, hostname="R1", mgmt_ip="10.0.0.1", status=DeviceStatus.ONLINE)]
-        with pytest.raises(ValueError, match="高危命令"):
+        with pytest.raises(ValueError, match="命令被阻断"):
             await DeployTransactionManager.validate_preconditions(
                 config, devices, ChangeLevel.DAILY
             )
 
     @pytest.mark.asyncio
-    async def test_validate_high_risk_allows_emergency(self):
-        config = "reset ip routing-table"
+    async def test_validate_high_risk_never_allows_emergency(self):
+        config = "reboot"
         devices = [FakeDevice(id=1, hostname="R1", mgmt_ip="10.0.0.1", status=DeviceStatus.ONLINE)]
-        try:
+        with pytest.raises(ValueError, match="命令被阻断"):
             await DeployTransactionManager.validate_preconditions(
                 config, devices, ChangeLevel.EMERGENCY
             )
-        except ValueError as e:
-            assert "高危命令" not in str(e)
 
 
 class TestNextVersionNumber:

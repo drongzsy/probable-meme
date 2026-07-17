@@ -15,7 +15,9 @@ VRP_COMMAND_REGISTRY = {
 }
 
 HIGH_RISK_COMMANDS = [
-    r"^reset\s+", r"^delete\s+", r"^format\s+", r"^reboot\b", r"^shutdown\b", r"^undo\s+sysname", r"^clear\s+configuration",
+    r"^reset\s+", r"^delete\s+", r"^format\s+", r"^reboot\b", r"^save\b",
+    r"^shutdown\b", r"^clear\s+configuration", r"^undo\s+(sysname|interface|ip\s+address|route|ospf|bgp)\b",
+    r"^(aaa|local-user|user-interface|stelnet|ssh)\b",
 ]
 
 
@@ -52,7 +54,38 @@ class VRPValidator:
                 continue
             l4 = self._check_model_match(line, device_model)
             results.append(l4)
+            if l4["passed"] and self._find_command_key(line) == "interface":
+                current_view = "interface"
         return results
+
+    def assess(self, config_text: str, device_model: str) -> dict:
+        """返回配置预览、风险等级和阶段4A下发准入结论。"""
+        details = self.validate(config_text, device_model)
+        for detail in details:
+            detail["risk_level"] = self._risk_level(detail)
+
+        errors = [detail["message"] for detail in details if not detail["passed"]]
+        risk_levels = {detail["risk_level"] for detail in details}
+        requires_confirmation = bool(risk_levels & {"warning", "dangerous"})
+        return {
+            "valid": not errors,
+            "deploy_allowed": not errors and not requires_confirmation,
+            "requires_confirmation": requires_confirmation,
+            "config_preview": config_text,
+            "details": details,
+            "errors": errors,
+        }
+
+    @staticmethod
+    def _risk_level(detail: dict) -> str:
+        if not detail["passed"] or VRPValidator.check_high_risk_commands(detail["command"]):
+            return "blocked"
+        command = detail["command"].lower()
+        if command.startswith(("ospf ", "bgp ")):
+            return "dangerous"
+        if command.startswith(("ip address ", "sysname ")):
+            return "warning"
+        return "safe"
 
     def _check_command_exists(self, line: str) -> dict:
         cmd_key = self._find_command_key(line)

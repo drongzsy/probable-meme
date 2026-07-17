@@ -413,8 +413,60 @@ class TestTopology:
 # ═══════════════════════════════════════════════════════════════════
 
 class TestDeploy:
+    async def _create_pending_task(self, client, test_session_factory, config_content):
+        from uuid import uuid4
+        token = await _setup_admin_user(test_session_factory)
+        suffix = uuid4().hex[:8]
+        topology = await client.post("/api/v1/topologies", json={"name": f"确认拓扑{suffix}"}, headers=auth_header(token))
+        device = await client.post("/api/v1/devices", json={
+            "hostname": f"ConfirmRouter{suffix}", "mgmt_ip": f"10.9.{int(suffix[:2], 16)}.{int(suffix[2:4], 16)}",
+            "device_type": "router", "topology_id": topology.json()["id"],
+        }, headers=auth_header(token))
+        device_id = device.json()["id"]
+        await client.put(f"/api/v1/devices/{device_id}/status", params={"status": "online"}, headers=auth_header(token))
+        created = await client.post("/api/v1/deploy", json={"device_ids": [device_id], "config_content": config_content}, headers=auth_header(token))
+        return token, created.json()["details"][0]["task_id"]
+
     @pytest.mark.asyncio
-    async def test_create_deploy_task(self, client, test_session_factory):
+    async def test_high_risk_task_requires_second_confirmation_before_lock(self, client, test_session_factory):
+        token, task_id = await self._create_pending_task(client, test_session_factory, "sysname ConfirmRouter")
+        first = await client.post(f"/api/v1/deploy/tasks/{task_id}/confirm", json={"risk_confirm": False}, headers=auth_header(token))
+        assert first.status_code == 200
+        assert first.json()["status"] == "awaiting_confirmation"
+        second = await client.post(f"/api/v1/deploy/tasks/{task_id}/confirm", json={"risk_confirm": True}, headers=auth_header(token))
+        assert second.status_code == 200
+        assert second.json()["status"] == "confirmed"
+
+    @pytest.mark.asyncio
+    async def test_second_task_for_locked_device_returns_409(self, client, test_session_factory):
+        from modules.deploy.models import DeployTask
+        token, first_task = await self._create_pending_task(client, test_session_factory, "sysname LockRouter")
+        await client.post(f"/api/v1/deploy/tasks/{first_task}/confirm", json={}, headers=auth_header(token))
+        assert (await client.post(f"/api/v1/deploy/tasks/{first_task}/confirm", json={"risk_confirm": True}, headers=auth_header(token))).status_code == 200
+        async with test_session_factory() as db:
+            device_id = (await db.get(DeployTask, first_task)).device_id
+        created = await client.post("/api/v1/deploy", json={"device_ids": [device_id], "config_content": "sysname LockRouter2"}, headers=auth_header(token))
+        second_task = created.json()["details"][0]["task_id"]
+        await client.post(f"/api/v1/deploy/tasks/{second_task}/confirm", json={}, headers=auth_header(token))
+        conflict = await client.post(f"/api/v1/deploy/tasks/{second_task}/confirm", json={"risk_confirm": True}, headers=auth_header(token))
+        assert conflict.status_code == 409
+
+    @pytest.mark.asyncio
+    async def test_confirmation_audit_excludes_config_content(self, client, test_session_factory):
+        from sqlalchemy import select
+        from modules.auth.models import AuditLog
+        config = "sysname SecretRouter"
+        token, task_id = await self._create_pending_task(client, test_session_factory, config)
+        await client.post(f"/api/v1/deploy/tasks/{task_id}/confirm", json={}, headers=auth_header(token))
+        await client.post(f"/api/v1/deploy/tasks/{task_id}/confirm", json={"risk_confirm": True}, headers=auth_header(token))
+        async with test_session_factory() as db:
+            audit = (await db.execute(select(AuditLog).where(AuditLog.action == "deploy_task_confirmed").order_by(AuditLog.id.desc()))).scalars().first()
+        assert audit is not None
+        assert str(task_id) in audit.detail
+        assert config not in audit.detail
+
+    @pytest.mark.asyncio
+    async def test_create_deploy_task(self, client, test_session_factory, monkeypatch):
         """创建配置下发任务"""
         token = await _setup_admin_user(test_session_factory)
         topo_resp = await client.post("/api/v1/topologies", json={
@@ -429,6 +481,11 @@ class TestDeploy:
         # 设置设备状态为online
         await client.put(f"/api/v1/devices/{device_id}/status",
                          params={"status": "online"}, headers=auth_header(token))
+        from modules.deploy.service import DeployService
+        monkeypatch.setattr(
+            DeployService, "_backup_config",
+            AsyncMock(side_effect=AssertionError("must not backup or connect device")),
+        )
         resp = await client.post("/api/v1/deploy", json={
             "device_ids": [device_id],
             "config_content": "sysname TestRouter",
@@ -438,6 +495,7 @@ class TestDeploy:
         assert resp.status_code == 200
         data = resp.json()
         assert "transaction_id" in data
+        assert data["details"][0]["status"] == "awaiting_confirmation"
 
     @pytest.mark.asyncio
     async def test_list_deploy_tasks(self, client, test_session_factory):
@@ -477,6 +535,9 @@ class TestDeploy:
         assert "valid" in data
         assert "errors" in data
         assert "details" in data
+        assert data["requires_confirmation"] is True
+        assert data["deploy_allowed"] is False
+        assert data["config_preview"] == "interface GigabitEthernet0/0/1\nip address 192.168.1.1 255.255.255.0"
 
     @pytest.mark.asyncio
     async def test_create_template(self, client, test_session_factory):
@@ -486,7 +547,7 @@ class TestDeploy:
             "name": "接口配置模板",
             "description": "配置接口IP地址",
             "content": "interface {{interface_name}}\nip address {{ip_address}} {{subnet_mask}}",
-            "variables": {"interface_name": "GigabitEthernet0/0/1", "ip_address": "192.168.1.1", "subnet_mask": "255.255.255.0"},
+            "variables": {"interface_name": {"required": True}, "ip_address": {"required": True}, "subnet_mask": {"required": True}},
             "category": "interface",
         }, headers=auth_header(token))
         assert resp.status_code == 200
@@ -514,6 +575,50 @@ class TestDeploy:
         assert resp.status_code == 200
         data = resp.json()
         assert "CoreRouter" in data["rendered"]
+
+    @pytest.mark.asyncio
+    async def test_template_variable_contract_rejects_mismatch(self, client, test_session_factory):
+        token = await _setup_admin_user(test_session_factory)
+        resp = await client.post("/api/v1/config-templates", json={
+            "name": "变量不一致模板", "content": "sysname {{ hostname }}",
+            "variables": {"ip": {"required": True}},
+        }, headers=auth_header(token))
+        assert resp.status_code == 422
+        assert "变量声明与模板变量不一致" in resp.json()["detail"]
+
+    @pytest.mark.asyncio
+    async def test_render_template_rejects_missing_required_variable(self, client, test_session_factory):
+        token = await _setup_admin_user(test_session_factory)
+        resp = await client.post("/api/v1/config-templates/render", json={
+            "content": "sysname {{ hostname }}",
+            "declarations": {"hostname": {"required": True}},
+            "variables": {},
+        }, headers=auth_header(token))
+        assert resp.status_code == 422
+        assert "缺少必填变量: hostname" in resp.json()["detail"]
+
+    @pytest.mark.asyncio
+    async def test_template_preview_audit_excludes_variable_values(self, client, test_session_factory):
+        from sqlalchemy import select
+        from modules.auth.models import AuditLog
+
+        token = await _setup_admin_user(test_session_factory)
+        secret_value = "Router01"
+        resp = await client.post("/api/v1/config-templates/render", json={
+            "content": "sysname {{ hostname }}",
+            "declarations": {"hostname": {"required": True}},
+            "variables": {"hostname": secret_value},
+        }, headers=auth_header(token))
+        assert resp.status_code == 200
+
+        async with test_session_factory() as db:
+            result = await db.execute(
+                select(AuditLog).where(AuditLog.action == "template_previewed").order_by(AuditLog.id.desc())
+            )
+            audit = result.scalars().first()
+        assert audit is not None
+        assert "hostname" in audit.detail
+        assert secret_value not in audit.detail
 
     @pytest.mark.asyncio
     async def test_validate_template(self, client, test_session_factory):
@@ -544,6 +649,303 @@ class TestDeploy:
         token = await _setup_admin_user(test_session_factory)
         resp = await client.get("/api/v1/config-versions", headers=auth_header(token))
         assert resp.status_code == 200
+
+    # ── 4D: 受控下发与回读 ─────────────────────────────
+
+    @pytest.mark.asyncio
+    async def test_execute_rejects_non_confirmed_task(self, client, test_session_factory):
+        """非 confirmed 任务返回409"""
+        token, task_id = await self._create_pending_task(client, test_session_factory, "sysname R1")
+        resp = await client.post(f"/api/v1/deploy/tasks/{task_id}/execute", headers=auth_header(token))
+        assert resp.status_code == 409
+
+    @pytest.mark.asyncio
+    async def test_legacy_transaction_route_is_blocked_by_controlled_pipeline(self, client, test_session_factory):
+        """旧事务入口不能绕过4C-4E的确认、锁和服务端模拟边界。"""
+        token = await _setup_admin_user(test_session_factory)
+        response = await client.post("/api/v1/deploy/transaction", json={
+            "device_ids": [1],
+            "config_content": "sysname BypassAttempt",
+            "change_level": "daily",
+            "engine": "netmiko",
+        }, headers=auth_header(token))
+        assert response.status_code == 409
+
+    @pytest.mark.asyncio
+    async def test_legacy_version_rollback_route_is_blocked_by_controlled_pipeline(self, client, test_session_factory):
+        """旧版本回滚入口不得绕过当前任务锁、白名单和受控回滚。"""
+        token = await _setup_admin_user(test_session_factory)
+        response = await client.post("/api/v1/config-versions/999/rollback", headers=auth_header(token))
+        assert response.status_code == 409
+
+    @pytest.mark.asyncio
+    async def test_execute_rejects_lock_owned_by_another_task(self, client, test_session_factory):
+        """同设备的锁不属于当前任务时返回409。"""
+        from modules.deploy.models import DeployTask, DeviceWriteLock
+
+        token, task_id = await self._create_pending_task(client, test_session_factory, "sysname LockOwner")
+        await client.post(f"/api/v1/deploy/tasks/{task_id}/confirm", json={}, headers=auth_header(token))
+        await client.post(f"/api/v1/deploy/tasks/{task_id}/confirm", json={"risk_confirm": True}, headers=auth_header(token))
+        async with test_session_factory() as db:
+            lock = await db.get(DeviceWriteLock, (await db.get(DeployTask, task_id)).device_id)
+            lock.task_id = task_id + 1
+            await db.commit()
+
+        response = await client.post(f"/api/v1/deploy/tasks/{task_id}/execute", headers=auth_header(token))
+        assert response.status_code == 409
+
+    @pytest.mark.asyncio
+    async def test_verify_rejects_lock_owned_by_another_task(self, client, test_session_factory):
+        """验证阶段也必须拒绝不属于当前任务的设备写锁。"""
+        from modules.deploy.models import DeployTask, DeviceWriteLock
+
+        token, task_id = await self._create_pending_task(client, test_session_factory, "sysname VerifyLockOwner")
+        await client.post(f"/api/v1/deploy/tasks/{task_id}/confirm", json={}, headers=auth_header(token))
+        await client.post(f"/api/v1/deploy/tasks/{task_id}/confirm", json={"risk_confirm": True}, headers=auth_header(token))
+        await client.post(f"/api/v1/deploy/tasks/{task_id}/execute", headers=auth_header(token))
+        async with test_session_factory() as db:
+            lock = await db.get(DeviceWriteLock, (await db.get(DeployTask, task_id)).device_id)
+            lock.task_id = task_id + 1
+            await db.commit()
+
+        response = await client.post(f"/api/v1/deploy/tasks/{task_id}/verify", headers=auth_header(token))
+        assert response.status_code == 409
+
+    @pytest.mark.asyncio
+    async def test_simulate_override_does_not_change_default(self, client, test_session_factory):
+        """请求体 simulate:false 不改变服务端默认模拟"""
+        token, task_id = await self._create_pending_task(client, test_session_factory, "sysname R1")
+        await client.post(f"/api/v1/deploy/tasks/{task_id}/confirm", json={}, headers=auth_header(token))
+        await client.post(f"/api/v1/deploy/tasks/{task_id}/confirm", json={"risk_confirm": True}, headers=auth_header(token))
+        resp = await client.post(f"/api/v1/deploy/tasks/{task_id}/execute", json={"simulate": False}, headers=auth_header(token))
+        # 服务端忽略客户端参数，仍返回 simulated
+        assert resp.status_code == 200
+        assert resp.json()["mode"] == "simulated"
+
+    @pytest.mark.asyncio
+    async def test_simulate_execution_does_not_call_credentials_or_netmiko(self, client, test_session_factory, monkeypatch):
+        """模拟路径不调用凭据、RetryEngine、NetmikoExecutor"""
+        from modules.device.service import DeviceService
+        monkeypatch.setattr(DeviceService, "get_device_credentials", AsyncMock(side_effect=AssertionError("must not read credentials")))
+        from core.retry_engine import RetryEngine
+        monkeypatch.setattr(RetryEngine, "execute", AsyncMock(side_effect=AssertionError("must not retry")))
+        from engines.netmiko_exec import NetmikoExecutor
+        monkeypatch.setattr(NetmikoExecutor, "connect", AsyncMock(side_effect=AssertionError("must not connect")))
+        token, task_id = await self._create_pending_task(client, test_session_factory, "sysname MockGuard")
+        await client.post(f"/api/v1/deploy/tasks/{task_id}/confirm", json={}, headers=auth_header(token))
+        await client.post(f"/api/v1/deploy/tasks/{task_id}/confirm", json={"risk_confirm": True}, headers=auth_header(token))
+        resp = await client.post(f"/api/v1/deploy/tasks/{task_id}/execute", headers=auth_header(token))
+        assert resp.status_code == 200
+        assert resp.json()["mode"] == "simulated"
+        report = await client.post(f"/api/v1/deploy/tasks/{task_id}/verify", headers=auth_header(token))
+        assert report.status_code == 200
+        assert report.json()["mode"] == "simulated"
+        assert report.json()["verification"] == "not_performed"
+        async with test_session_factory() as db:
+            from modules.deploy.models import DeployTask
+            from modules.auth.models import AuditLog
+            from sqlalchemy import select
+            assert (await db.get(DeployTask, task_id)).status.value == "deploying"
+            audit = (await db.execute(select(AuditLog).where(AuditLog.action == "deploy_task_verified").order_by(AuditLog.id.desc()))).scalars().first()
+        assert audit is not None
+        assert "MockGuard" not in audit.detail
+        assert "no_readback" in audit.detail
+
+    @pytest.mark.asyncio
+    async def test_execute_simulated_audit_excludes_config(self, client, test_session_factory):
+        """审计 detail 不含配置正文或凭据"""
+        from sqlalchemy import select
+        from modules.auth.models import AuditLog
+        config = "sysname SecretExec"
+        token, task_id = await self._create_pending_task(client, test_session_factory, config)
+        await client.post(f"/api/v1/deploy/tasks/{task_id}/confirm", json={}, headers=auth_header(token))
+        await client.post(f"/api/v1/deploy/tasks/{task_id}/confirm", json={"risk_confirm": True}, headers=auth_header(token))
+        await client.post(f"/api/v1/deploy/tasks/{task_id}/execute", headers=auth_header(token))
+        async with test_session_factory() as db:
+            audit = (await db.execute(select(AuditLog).where(AuditLog.action == "deploy_task_executed").order_by(AuditLog.id.desc()))).scalars().first()
+        assert audit is not None
+        assert config not in audit.detail
+        assert "task_id" in audit.detail
+
+    @pytest.mark.asyncio
+    async def test_controlled_real_execution_uses_mock_executor_only(self, client, test_session_factory, monkeypatch):
+        """关闭服务端模拟时，只通过mock验证下发、保存、回读顺序。"""
+        from types import SimpleNamespace
+        from modules.deploy import service as deploy_service
+        from modules.device.service import DeviceService
+
+        calls = []
+
+        class FakeExecutor:
+            def __init__(self, *args, **kwargs):
+                calls.append("init")
+
+            async def connect(self):
+                calls.append("connect")
+
+            async def send_config_set(self, commands):
+                calls.append("send_config_set")
+                return "configured"
+
+            async def save_config(self):
+                calls.append("save_config")
+                return "saved"
+
+            async def send_command(self, command):
+                assert command == "display current-configuration"
+                calls.append("readback")
+                return "backup" if calls.count("readback") == 1 else "sysname MockOnly"
+
+            async def disconnect(self):
+                calls.append("disconnect")
+
+        monkeypatch.setattr(deploy_service, "get_settings", lambda: SimpleNamespace(deploy_simulate_only=False, ssh_connect_timeout=10))
+        monkeypatch.setattr(deploy_service.DeployService, "_is_authorized_stage4_target", AsyncMock(return_value=True))
+        monkeypatch.setattr(DeviceService, "get_device_credentials", AsyncMock(return_value={"username": "test", "password": "not-a-real-credential"}))
+        monkeypatch.setattr("engines.netmiko_exec.NetmikoExecutor", FakeExecutor)
+        token, task_id = await self._create_pending_task(client, test_session_factory, "sysname MockOnly")
+        await client.post(f"/api/v1/deploy/tasks/{task_id}/confirm", json={}, headers=auth_header(token))
+        await client.post(f"/api/v1/deploy/tasks/{task_id}/confirm", json={"risk_confirm": True}, headers=auth_header(token))
+
+        response = await client.post(f"/api/v1/deploy/tasks/{task_id}/execute", headers=auth_header(token))
+
+        assert response.status_code == 200
+        assert response.json()["mode"] == "real"
+        assert calls == ["init", "connect", "readback", "send_config_set", "save_config", "readback", "disconnect"]
+        from sqlalchemy import select
+        from modules.auth.models import AuditLog
+        from modules.deploy.models import DeployTask
+        async with test_session_factory() as db:
+            task = await db.get(DeployTask, task_id)
+            audit = (await db.execute(select(AuditLog).where(AuditLog.action == "deploy_task_executed").order_by(AuditLog.id.desc()))).scalars().first()
+        assert task.status.value == "deploying"
+        assert task.backup_config is not None
+        assert task.result_output == "sysname MockOnly"
+        assert "sysname MockOnly" not in audit.detail
+
+        verified = await client.post(f"/api/v1/deploy/tasks/{task_id}/verify", headers=auth_header(token))
+        assert verified.status_code == 200
+        assert verified.json()["verification"] == "passed"
+        assert verified.json()["result"] == "success"
+        async with test_session_factory() as db:
+            task = await db.get(DeployTask, task_id)
+            from modules.deploy.models import DeviceWriteLock
+            lock = await db.get(DeviceWriteLock, task.device_id)
+            from sqlalchemy import select
+            from modules.deploy.models import ConfigVersion
+            version = (await db.execute(select(ConfigVersion).where(ConfigVersion.deploy_task_id == task_id))).scalar_one()
+        assert task.status.value == "success"
+        assert lock is None
+        assert version.config_snapshot == "sysname MockOnly"
+        async with test_session_factory() as db:
+            verified_audit = (await db.execute(select(AuditLog).where(AuditLog.action == "deploy_task_verified").order_by(AuditLog.id.desc()))).scalars().first()
+        assert "sysname MockOnly" not in verified_audit.detail
+
+    @pytest.mark.asyncio
+    async def test_verify_mismatch_rolls_back_only_through_authorized_mock_executor(self, client, test_session_factory, monkeypatch):
+        """真实回读差异仅在当前任务锁、备份和授权都满足时才经mock回滚。"""
+        from types import SimpleNamespace
+        from sqlalchemy import select
+        from modules.auth.models import AuditLog
+        from modules.deploy import service as deploy_service
+        from modules.deploy.models import DeployTask, DeviceWriteLock
+        from modules.device.service import DeviceService
+
+        calls = []
+
+        class FakeExecutor:
+            def __init__(self, *args, **kwargs):
+                calls.append("init")
+
+            async def connect(self):
+                calls.append("connect")
+
+            async def send_config_set(self, commands):
+                calls.append("restore")
+
+            async def save_config(self):
+                calls.append("save")
+
+            async def disconnect(self):
+                calls.append("disconnect")
+
+        expected = "sysname ExpectedRouter"
+        actual = "sysname UnexpectedRouter"
+        token, task_id = await self._create_pending_task(client, test_session_factory, expected)
+        await client.post(f"/api/v1/deploy/tasks/{task_id}/confirm", json={}, headers=auth_header(token))
+        await client.post(f"/api/v1/deploy/tasks/{task_id}/confirm", json={"risk_confirm": True}, headers=auth_header(token))
+        async with test_session_factory() as db:
+            task = await db.get(DeployTask, task_id)
+            task.status = deploy_service.DeployStatus.DEPLOYING
+            task.backup_config = "sysname BackupRouter"
+            task.result_output = actual
+            await db.commit()
+
+        monkeypatch.setattr(deploy_service, "get_settings", lambda: SimpleNamespace(deploy_simulate_only=False, ssh_connect_timeout=10))
+        monkeypatch.setattr(deploy_service.DeployService, "_is_authorized_stage4_target", AsyncMock(return_value=True))
+        monkeypatch.setattr(DeviceService, "get_device_credentials", AsyncMock(return_value={"username": "test", "password": "not-a-real-credential"}))
+        monkeypatch.setattr("engines.netmiko_exec.NetmikoExecutor", FakeExecutor)
+
+        response = await client.post(f"/api/v1/deploy/tasks/{task_id}/verify", headers=auth_header(token))
+
+        assert response.status_code == 200
+        assert response.json()["rollback"] == "rolled_back"
+        assert calls == ["init", "connect", "restore", "save", "disconnect"]
+        async with test_session_factory() as db:
+            task = await db.get(DeployTask, task_id)
+            lock = await db.get(DeviceWriteLock, task.device_id)
+            audit = (await db.execute(select(AuditLog).where(AuditLog.action == "deploy_task_rollback").order_by(AuditLog.id.desc()))).scalars().first()
+        assert task.status.value == "rolled_back"
+        assert lock is None
+        assert expected not in audit.detail
+        assert actual not in audit.detail
+
+    @pytest.mark.asyncio
+    async def test_verify_mismatch_releases_lock_when_authorized_rollback_fails(self, client, test_session_factory, monkeypatch):
+        """受控回滚失败也必须释放当前任务写锁。"""
+        from types import SimpleNamespace
+        from modules.deploy import service as deploy_service
+        from modules.deploy.models import DeployTask, DeviceWriteLock
+        from modules.device.service import DeviceService
+
+        class FailingExecutor:
+            async def connect(self):
+                pass
+
+            async def send_config_set(self, commands):
+                raise RuntimeError("rollback failed")
+
+            async def disconnect(self):
+                pass
+
+        token, task_id = await self._create_pending_task(client, test_session_factory, "sysname ExpectedRouter")
+        await client.post(f"/api/v1/deploy/tasks/{task_id}/confirm", json={}, headers=auth_header(token))
+        await client.post(f"/api/v1/deploy/tasks/{task_id}/confirm", json={"risk_confirm": True}, headers=auth_header(token))
+        async with test_session_factory() as db:
+            task = await db.get(DeployTask, task_id)
+            task.status = deploy_service.DeployStatus.DEPLOYING
+            task.backup_config = "sysname BackupRouter"
+            task.result_output = "sysname UnexpectedRouter"
+            await db.commit()
+
+        monkeypatch.setattr(deploy_service, "get_settings", lambda: SimpleNamespace(deploy_simulate_only=False, ssh_connect_timeout=10))
+        monkeypatch.setattr(deploy_service.DeployService, "_is_authorized_stage4_target", AsyncMock(return_value=True))
+        monkeypatch.setattr(DeviceService, "get_device_credentials", AsyncMock(return_value={"username": "test", "password": "not-a-real-credential"}))
+        monkeypatch.setattr("engines.netmiko_exec.NetmikoExecutor", lambda *args, **kwargs: FailingExecutor())
+
+        response = await client.post(f"/api/v1/deploy/tasks/{task_id}/verify", headers=auth_header(token))
+
+        assert response.status_code == 200
+        assert response.json()["rollback"] == "rollback_failed"
+        async with test_session_factory() as db:
+            task = await db.get(DeployTask, task_id)
+            lock = await db.get(DeviceWriteLock, task.device_id)
+            from sqlalchemy import select
+            from modules.auth.models import AuditLog
+            lock_release = (await db.execute(select(AuditLog).where(AuditLog.action == "device_write_lock_released"))).scalars().first()
+        assert task.status.value == "failed"
+        assert lock is None
+        assert lock_release is not None
 
 
 # ═══════════════════════════════════════════════════════════════════
@@ -894,7 +1296,7 @@ class TestDeployTransaction:
             "change_level": "daily",
             "engine": "netmiko",
         }, headers=auth_header(token))
-        assert resp.status_code == 200
+        assert resp.status_code == 409
 
 
 # ═══════════════════════════════════════════════════════════════════
@@ -980,6 +1382,32 @@ class TestEdgeCases:
 
 class TestWebSSH:
     """WebSSH终端WebSocket测试"""
+
+    @pytest.mark.asyncio
+    async def test_websocket_rejects_device_with_write_lock(self, client, test_session_factory):
+        from sqlalchemy import select
+        from modules.device.models import Topology, TopologyType, Device, DeviceType, DeviceStatus
+        from modules.deploy.models import DeployTask, DeployStatus, ChangeLevel, DeviceWriteLock
+        from modules.auth.models import User
+        async with test_session_factory() as db:
+            user = (await db.execute(select(User).where(User.username == "admin"))).scalar_one_or_none()
+            if not user:
+                user = User(username="admin", hashed_password=hash_password("admin123"), role="admin")
+                db.add(user)
+                await db.flush()
+            topo = Topology(name="锁测试拓扑", topology_type=TopologyType.LAB)
+            db.add(topo); await db.flush()
+            device = Device(hostname="LockedWebSSH", mgmt_ip="10.10.10.10", device_type=DeviceType.ROUTER, topology_id=topo.id, status=DeviceStatus.ONLINE)
+            db.add(device); await db.flush()
+            task = DeployTask(device_id=device.id, config_content="sysname x", status=DeployStatus.CONFIRMED, change_level=ChangeLevel.DAILY, operator_id=user.id)
+            db.add(task); await db.flush()
+            db.add(DeviceWriteLock(device_id=device.id, task_id=task.id)); await db.commit()
+            token = create_access_token(user.id, user.username, "admin")
+        from main import app
+        with TestClient(app) as ws_client:
+            with patch("modules.webssh.router.get_session_factory", return_value=test_session_factory):
+                with ws_client.websocket_connect(f"/api/v1/ws/ssh/{device.id}?token={token}") as ws:
+                    assert "待执行配置写任务" in json.loads(ws.receive_text())["message"]
 
     def test_websocket_auth_failure_invalid_token(self, client, test_session_factory):
         """WebSocket连接 - 无效token认证失败"""

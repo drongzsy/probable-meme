@@ -30,6 +30,18 @@ export const createTemplate = (data: {
   category?: string
 }) => request.post('/config-templates', data)
 
+export const renderTemplate = (data: { content: string; variables?: Record<string, any>; declarations?: Record<string, any> }) =>
+  request.post('/config-templates/render', data)
+
+export const confirmDeployTask = (taskId: number, riskConfirm = false) =>
+  request.post(`/deploy/tasks/${taskId}/confirm`, { risk_confirm: riskConfirm })
+
+export const executeDeployTask = (taskId: number) =>
+  request.post(`/deploy/tasks/${taskId}/execute`)
+
+export const verifyDeployTask = (taskId: number) =>
+  request.post(`/deploy/tasks/${taskId}/verify`)
+
 // 配置版本
 export const getConfigVersions = (params?: { device_id?: number }) =>
   request.get('/config-versions', { params })

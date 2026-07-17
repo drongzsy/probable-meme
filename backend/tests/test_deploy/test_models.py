@@ -1,6 +1,6 @@
 """配置下发模型测试"""
 import pytest
-from modules.deploy.models import DeployStatus, ChangeLevel
+from modules.deploy.models import DeployStatus, ChangeLevel, DeviceWriteLock
 
 
 class TestDeployStatus:
@@ -15,7 +15,15 @@ class TestDeployStatus:
         assert DeployStatus.CANCELLED.value == "cancelled"
 
     def test_enum_count(self):
-        assert len(DeployStatus) == 8
+        assert len(DeployStatus) == 10
+
+    def test_confirmation_status_values(self):
+        assert DeployStatus.AWAITING_CONFIRMATION.value == "awaiting_confirmation"
+        assert DeployStatus.CONFIRMED.value == "confirmed"
+
+    def test_device_write_lock_has_only_phase4c_columns(self):
+        names = set(DeviceWriteLock.__table__.columns.keys())
+        assert names == {"device_id", "task_id", "created_at"}
 
 
 class TestChangeLevel:

@@ -8,6 +8,8 @@ from core.database import Base
 
 class DeployStatus(str, enum.Enum):
     PENDING = "pending"
+    AWAITING_CONFIRMATION = "awaiting_confirmation"
+    CONFIRMED = "confirmed"
     VALIDATING = "validating"
     DEPLOYING = "deploying"
     VERIFYING = "verifying"
@@ -48,6 +50,10 @@ class DeployTask(Base):
     verified = Column(Boolean, default=False)
     verify_diff = Column(Text, nullable=True)
     operator_id = Column(Integer, ForeignKey("user.id"), nullable=False)
+    confirmed_by = Column(Integer, ForeignKey("user.id"), nullable=True)
+    confirmed_at = Column(DateTime, nullable=True)
+    risk_confirmed_by = Column(Integer, ForeignKey("user.id"), nullable=True)
+    risk_confirmed_at = Column(DateTime, nullable=True)
     started_at = Column(DateTime, nullable=True)
     completed_at = Column(DateTime, nullable=True)
     created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
@@ -55,7 +61,15 @@ class DeployTask(Base):
 
     device = relationship("Device", back_populates="deploy_tasks")
     template = relationship("ConfigTemplate")
-    operator = relationship("User")
+    operator = relationship("User", foreign_keys=[operator_id])
+
+
+class DeviceWriteLock(Base):
+    __tablename__ = "device_write_lock"
+
+    device_id = Column(Integer, ForeignKey("device.id"), primary_key=True)
+    task_id = Column(Integer, ForeignKey("deploy_task.id"), nullable=False)
+    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc), nullable=False)
 
 
 class ConfigTemplate(Base):

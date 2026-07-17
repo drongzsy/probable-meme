@@ -116,6 +116,20 @@ class ConfigTemplateEngine:
         except TemplateSyntaxError:
             return []
 
+    def validate_variables(self, template_content: str, declarations: dict | None, values: dict | None = None) -> list[str]:
+        expected = self.extract_variables(template_content)
+        if declarations is None:
+            return []
+        declared = sorted(declarations)
+        if declared != expected:
+            missing = sorted(set(expected) - set(declared))
+            extra = sorted(set(declared) - set(expected))
+            names = missing or extra
+            return [f"变量声明与模板变量不一致: {', '.join(names)}"]
+        if values is None:
+            return []
+        return [f"缺少必填变量: {name}" for name in expected if declarations[name].get("required") is True and (name not in values or values[name] is None or (isinstance(values[name], str) and not values[name].strip()))]
+
 
 class TemplateRenderError(Exception):
     """模板渲染异常"""

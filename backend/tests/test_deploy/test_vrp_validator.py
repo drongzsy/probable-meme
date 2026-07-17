@@ -187,3 +187,31 @@ class TestVRPValidator:
             assert "command" in r
             assert "passed" in r
             assert "message" in r
+
+    # === 阶段4A：视图状态与风险分级 ===
+
+    def test_interface_command_enters_interface_view(self):
+        results = self.validator.validate(
+            "interface LoopBack0\nip address 10.0.0.1 255.255.255.255",
+            "NE40E",
+        )
+        assert all(result["passed"] for result in results)
+
+    def test_unknown_command_is_blocked(self):
+        report = self.validator.assess("display current-configuration", "NE40E")
+        assert report["deploy_allowed"] is False
+        assert report["details"][0]["risk_level"] == "blocked"
+
+    def test_forbidden_command_is_blocked(self):
+        report = self.validator.assess("reboot", "NE40E")
+        assert report["deploy_allowed"] is False
+        assert report["details"][0]["risk_level"] == "blocked"
+
+    def test_ip_address_requires_confirmation(self):
+        report = self.validator.assess(
+            "interface LoopBack0\nip address 10.0.0.1 255.255.255.255",
+            "NE40E",
+        )
+        assert report["valid"] is True
+        assert report["requires_confirmation"] is True
+        assert report["deploy_allowed"] is False

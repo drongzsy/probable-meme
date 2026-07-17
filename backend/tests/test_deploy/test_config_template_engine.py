@@ -139,6 +139,20 @@ class TestConfigTemplateEngine:
         variables = self.engine.extract_variables("sysname Router01")
         assert variables == []
 
+    def test_rejects_declarations_that_do_not_match_template_variables(self):
+        errors = self.engine.validate_variables(
+            "sysname {{ hostname }}", {"ip": {"required": True}}
+        )
+        assert errors == ["变量声明与模板变量不一致: hostname"]
+
+    def test_requires_non_blank_required_variable(self):
+        errors = self.engine.validate_variables(
+            "sysname {{ hostname }}",
+            {"hostname": {"required": True}},
+            {"hostname": " "},
+        )
+        assert errors == ["缺少必填变量: hostname"]
+
     # === 错误处理 ===
 
     def test_render_missing_variable_raises(self):

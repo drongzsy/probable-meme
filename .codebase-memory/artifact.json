@@ -1,11 +1,11 @@
 {
     "schema_version": 2,
-    "commit": "5241da41bcbb97b46f2af3f16c49624a361000fc",
-    "indexed_at": "2026-07-13T10:07:44Z",
-    "project": "mnt-d-ipe4bbbfe79c9fe5b7a5e4bd9ce58fb0e9a1b9e79bae",
-    "nodes": 2243,
-    "edges": 7948,
-    "original_size": 9764864,
-    "compressed_size": 1399603,
+    "commit": "df900105aa17a3aedecc23aeccd085c2f6306559",
+    "indexed_at": "2026-07-17T03:31:58Z",
+    "project": "ip-sim-stage4a-vrp-risk",
+    "nodes": 2091,
+    "edges": 7906,
+    "original_size": 6619136,
+    "compressed_size": 681229,
     "compression_level": 3
 }
