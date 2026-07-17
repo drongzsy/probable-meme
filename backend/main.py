@@ -6,6 +6,7 @@ from core.config import get_settings
 from core.database import init_db, close_db, get_engine, get_session_factory
 from core.exceptions import register_exception_handlers
 from core.logger import setup_logging
+from scheduler.monitor_scheduler import start_monitor_scheduler, shutdown_monitor_scheduler
 
 
 @asynccontextmanager
@@ -20,7 +21,9 @@ async def lifespan(app: FastAPI):
         logging.getLogger("security").warning("fernet_key未配置，设备密码将以明文存储")
     setup_logging()
     engine, session_factory = await init_db()
+    start_monitor_scheduler()
     yield
+    shutdown_monitor_scheduler()
     await close_db()
 
 
@@ -52,7 +55,7 @@ async def health_check():
 from modules.auth.models import User, AuditLog
 from modules.device.models import Device, Topology, TopologyLink, TopologyVersion, TopologyRuntimeCheck
 from modules.deploy.models import DeployTask, ConfigTemplate, ConfigVersion
-from modules.monitor.models import MetricRecord, Alarm
+from modules.monitor.models import MetricRecord, Alarm, MonitorJob
 from modules.training.models import TrainingLab, TrainingSession, FaultInjection, OperationLog
 from modules.ai_text.models import AILog
 

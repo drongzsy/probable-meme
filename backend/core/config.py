@@ -71,6 +71,7 @@ class Settings(BaseSettings):
     monitor_batch_interval: float = 2.0
     monitor_device_timeout: int = 10
     monitor_retention_days: int = 30
+    monitor_scheduler_enabled: bool = False
 
     # eNSP
     ensp_api_endpoint: str = ""

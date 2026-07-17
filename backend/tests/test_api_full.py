@@ -973,6 +973,49 @@ class TestMonitor:
         resp = await client.get("/api/v1/monitor/metrics/1", headers=auth_header(token))
         assert resp.status_code == 200
 
+    @pytest.mark.asyncio
+    async def test_get_monitor_trends(self, client, test_session_factory):
+        """获取监控趋势"""
+        token = await _setup_admin_user(test_session_factory)
+        resp = await client.get("/api/v1/monitor/trends", headers=auth_header(token))
+        assert resp.status_code == 200
+        data = resp.json()
+        assert "metrics" in data
+        assert "alarms" in data
+
+    @pytest.mark.asyncio
+    @patch("modules.monitor.router.MonitorService.run_inspection", new_callable=AsyncMock)
+    async def test_create_monitor_inspection(self, mock_run_inspection, client, test_session_factory):
+        """触发巡检任务"""
+        token = await _setup_admin_user(test_session_factory)
+        mock_run_inspection.return_value = {
+            "task": {
+                "id": 1,
+                "topology_id": 1,
+                "job_type": "inspection",
+                "trigger_mode": "manual",
+                "status": "success",
+                "triggered_by": 1,
+                "device_count": 1,
+                "success_count": 1,
+                "failure_count": 0,
+                "error_message": None,
+                "summary": {"success": 1, "failed": 0, "skipped": 0, "errors": []},
+                "report": {"alarm_count": 0, "metric_types": ["cpu_usage"]},
+                "started_at": "2026-07-17T00:00:00+00:00",
+                "finished_at": "2026-07-17T00:01:00+00:00",
+                "created_at": "2026-07-17T00:00:00+00:00",
+            },
+            "summary": {"success": 1, "failed": 0, "skipped": 0, "errors": []},
+            "report": {"alarm_count": 0, "metric_types": ["cpu_usage"]},
+        }
+
+        resp = await client.post("/api/v1/monitor/inspections/1", headers=auth_header(token))
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data["task"]["job_type"] == "inspection"
+        assert data["report"]["alarm_count"] == 0
+
 
 # ═══════════════════════════════════════════════════════════════════
 # 6. 实训考核模块 (Training)

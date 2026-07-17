@@ -29,6 +29,23 @@ class AlarmStatus(str, enum.Enum):
     CLOSED = "closed"
 
 
+class MonitorJobType(str, enum.Enum):
+    COLLECTION = "collection"
+    INSPECTION = "inspection"
+
+
+class MonitorTriggerMode(str, enum.Enum):
+    MANUAL = "manual"
+    SCHEDULED = "scheduled"
+
+
+class MonitorJobStatus(str, enum.Enum):
+    PENDING = "pending"
+    RUNNING = "running"
+    SUCCESS = "success"
+    FAILED = "failed"
+
+
 class MetricRecord(Base):
     __tablename__ = "metric_record"
     __table_args__ = (
@@ -91,3 +108,31 @@ class Alarm(Base):
     updated_at = Column(DateTime, default=lambda: datetime.now(timezone.utc), onupdate=lambda: datetime.now(timezone.utc))
 
     device = relationship("Device", back_populates="alarms")
+
+
+class MonitorJob(Base):
+    __tablename__ = "monitor_job"
+    __table_args__ = (
+        Index("ix_monitor_job_topology", "topology_id"),
+        Index("ix_monitor_job_kind", "job_type"),
+        Index("ix_monitor_job_status", "status"),
+    )
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    topology_id = Column(Integer, ForeignKey("topology.id"), nullable=False)
+    job_type = Column(SAEnum(MonitorJobType, values_callable=lambda x: [e.value for e in x]), nullable=False)
+    trigger_mode = Column(SAEnum(MonitorTriggerMode, values_callable=lambda x: [e.value for e in x]), nullable=False)
+    status = Column(SAEnum(MonitorJobStatus, values_callable=lambda x: [e.value for e in x]), nullable=False, default=MonitorJobStatus.PENDING)
+    triggered_by = Column(Integer, ForeignKey("user.id"), nullable=True)
+    device_count = Column(Integer, default=0)
+    success_count = Column(Integer, default=0)
+    failure_count = Column(Integer, default=0)
+    summary_json = Column(Text, nullable=True)
+    report_json = Column(Text, nullable=True)
+    error_message = Column(Text, nullable=True)
+    started_at = Column(DateTime, nullable=True)
+    finished_at = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
+    updated_at = Column(DateTime, default=lambda: datetime.now(timezone.utc), onupdate=lambda: datetime.now(timezone.utc))
+
+    topology = relationship("Topology")

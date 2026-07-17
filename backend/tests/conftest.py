@@ -14,7 +14,7 @@ from core.database import Base, get_async_session
 from modules.auth.models import User, AuditLog, UserRole
 from modules.device.models import Device, Topology, TopologyLink, TopologyVersion, TopologyRuntimeCheck, DeviceStatus, DeviceType, DeviceVendor, TopologyType
 from modules.deploy.models import DeployTask, ConfigTemplate, ConfigVersion, DeployStatus, ChangeLevel
-from modules.monitor.models import MetricRecord, Alarm, AlarmStatus, MetricType
+from modules.monitor.models import MetricRecord, Alarm, AlarmStatus, MetricType, MonitorJob
 from modules.training.models import TrainingLab, TrainingSession, FaultInjection, OperationLog, LabStatus
 from modules.ai_text.models import AILog
 from modules.system.models import SystemConfig, BackgroundTask

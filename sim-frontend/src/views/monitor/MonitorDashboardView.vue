@@ -45,6 +45,7 @@
             <el-option v-for="t in topologies" :key="t.id" :label="t.name" :value="t.id" />
           </el-select>
           <el-button type="primary" @click="handleCollect" :loading="collecting">触发采集</el-button>
+          <el-button type="success" @click="handleInspection" :loading="inspecting">触发巡检</el-button>
         </div>
         <div>
           <el-button @click="refreshData">刷新数据</el-button>
@@ -92,6 +93,7 @@
         </div>
       </template>
       <el-table :data="recentAlarms" stripe>
+        <el-table-column prop="device_name" label="设备" width="140" />
         <el-table-column prop="device_id" label="设备ID" width="80" />
         <el-table-column prop="alarm_type" label="告警类型" width="150" />
         <el-table-column prop="severity" label="严重程度" width="100">
@@ -108,6 +110,37 @@
         <el-table-column prop="fired_at" label="触发时间" width="180" />
       </el-table>
     </el-card>
+
+    <el-card style="margin-top: 16px">
+      <template #header>
+        <div style="display: flex; justify-content: space-between; align-items: center">
+          <span>巡检任务</span>
+          <span style="color: #909399">最近巡检与报告回看</span>
+        </div>
+      </template>
+      <el-table :data="inspectionTasks" stripe>
+        <el-table-column prop="id" label="任务ID" width="80" />
+        <el-table-column prop="job_type" label="类型" width="100">
+          <template #default="{ row }">
+            <el-tag>{{ getTaskTypeLabel(row.job_type) }}</el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column prop="status" label="状态" width="100">
+          <template #default="{ row }">
+            <el-tag :type="getTaskStatusType(row.status)">{{ row.status }}</el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column prop="success_count" label="成功" width="80" />
+        <el-table-column prop="failure_count" label="失败" width="80" />
+        <el-table-column prop="created_at" label="创建时间" width="180" />
+        <el-table-column label="报告摘要">
+          <template #default="{ row }">
+            <span v-if="row.report">{{ row.report.alarm_count }} 条告警，{{ (row.report.metric_types || []).length }} 类指标</span>
+            <span v-else>无</span>
+          </template>
+        </el-table-column>
+      </el-table>
+    </el-card>
   </div>
 </template>
 
@@ -116,11 +149,15 @@ import { ref, onMounted, onUnmounted } from 'vue'
 import { ElMessage } from 'element-plus/es/components/message/index'
 import * as echarts from 'echarts'
 import request from '../../api/request'
+import { getMonitorStats, getMonitorTrends, getMonitorTasks, triggerCollection, runInspection } from '../../api/monitor'
 
 const collecting = ref(false)
+const inspecting = ref(false)
 const selectedTopology = ref<number | null>(null)
 const topologies = ref<any[]>([])
 const recentAlarms = ref<any[]>([])
+const inspectionTasks = ref<any[]>([])
+const trendData = ref<any>({ metrics: {}, alarms: [], summary: {} })
 
 // 统计数据
 const stats = ref({
@@ -150,6 +187,9 @@ const loadTopologies = async () => {
   try {
     const res: any = await request.get('/topologies')
     topologies.value = res || []
+    if (!selectedTopology.value && topologies.value.length > 0) {
+      selectedTopology.value = topologies.value[0].id
+    }
   } catch {
     topologies.value = []
   }
@@ -158,7 +198,7 @@ const loadTopologies = async () => {
 // 加载统计数据
 const loadStats = async () => {
   try {
-    const res: any = await request.get('/monitor/stats')
+    const res: any = await getMonitorStats()
     stats.value = res || stats.value
   } catch {
     // 使用默认值
@@ -175,6 +215,16 @@ const loadRecentAlarms = async () => {
   }
 }
 
+const loadInspectionTasks = async () => {
+  try {
+    const params = selectedTopology.value ? { topology_id: selectedTopology.value, job_type: 'inspection', limit: 10 } : { job_type: 'inspection', limit: 10 }
+    const res: any = await getMonitorTasks(params)
+    inspectionTasks.value = res || []
+  } catch {
+    inspectionTasks.value = []
+  }
+}
+
 // 触发采集
 const handleCollect = async () => {
   if (!selectedTopology.value) {
@@ -183,7 +233,7 @@ const handleCollect = async () => {
   }
   collecting.value = true
   try {
-    await request.post(`/monitor/collect/${selectedTopology.value}`)
+    await triggerCollection(selectedTopology.value)
     ElMessage.success('采集任务已触发')
     setTimeout(refreshData, 2000)
   } catch (error: any) {
@@ -193,25 +243,55 @@ const handleCollect = async () => {
   }
 }
 
+const handleInspection = async () => {
+  if (!selectedTopology.value) {
+    ElMessage.warning('请选择拓扑')
+    return
+  }
+  inspecting.value = true
+  try {
+    await runInspection(selectedTopology.value)
+    ElMessage.success('巡检任务已触发')
+    setTimeout(refreshData, 2000)
+  } catch (error: any) {
+    ElMessage.error(error.response?.data?.detail || '巡检失败')
+  } finally {
+    inspecting.value = false
+  }
+}
+
 // 刷新数据
 const refreshData = () => {
   loadStats()
   loadRecentAlarms()
+  loadInspectionTasks()
   loadChartData()
 }
 
 // 加载图表数据
 const loadChartData = async () => {
   try {
-    // 这里应该从后端获取图表数据
-    // 暂时使用模拟数据
+    const params = selectedTopology.value ? { topology_id: selectedTopology.value } : undefined
+    const res: any = await getMonitorTrends(params)
+    trendData.value = res || trendData.value
+    updateCpuChart(trendData.value.metrics?.cpu_usage || [])
+    updateMemoryChart(trendData.value.metrics?.memory_usage || [])
+    updateInterfaceChart([
+      { status: 'up', value: latestMetricValue(trendData.value.metrics?.interface_up || []) },
+      { status: 'down', value: latestMetricValue(trendData.value.metrics?.interface_down || []) }
+    ])
+    updateOspfChart(trendData.value.metrics?.ospf_neighbor_count || [])
+  } catch {
     updateCpuChart([])
     updateMemoryChart([])
     updateInterfaceChart([])
     updateOspfChart([])
-  } catch {
-    // 图表加载失败
   }
+}
+
+const latestMetricValue = (series: any[]) => {
+  if (!series || series.length === 0) return 0
+  return series[series.length - 1].value ?? 0
 }
 
 // 更新CPU图表
@@ -255,12 +335,15 @@ const updateInterfaceChart = (data: any[]) => {
 const updateOspfChart = (data: any[]) => {
   if (!ospfChartInstance) return
   ospfChartInstance.setOption({
-    xAxis: { type: 'category', data: data.map(d => d.device) },
+    xAxis: { type: 'category', data: data.map(d => d.time) },
     yAxis: { type: 'value' },
-    series: [{ type: 'bar', data: data.map(d => d.count) }],
+    series: [{ type: 'bar', data: data.map(d => d.value) }],
     tooltip: { trigger: 'axis' }
   })
 }
+
+const getTaskTypeLabel = (jobType: string) => ({ collection: '采集', inspection: '巡检' }[jobType] || jobType)
+const getTaskStatusType = (status: string) => ({ success: 'success', failed: 'danger', running: 'warning', pending: 'info' }[status] || 'info')
 
 // 严重程度类型
 const getSeverityType = (severity: string) => {

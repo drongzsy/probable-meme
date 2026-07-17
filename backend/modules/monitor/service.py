@@ -1,4 +1,5 @@
 """监控模块服务 - SSH采集"""
+import json
 import asyncio
 import re
 from datetime import datetime, timedelta
@@ -7,9 +8,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from core.config import get_settings
 from core.retry_engine import RetryEngine
 from core.logger import get_logger
-from modules.monitor.models import MetricRecord, MetricType, Alarm, AlarmStatus, MetricAggregated, AggLevel
-from modules.device.models import Device, DeviceStatus
-from modules.device.service import DeviceService
+from modules.monitor.models import (
+    MetricRecord, MetricType, Alarm, AlarmStatus, MetricAggregated, AggLevel,
+    MonitorJob, MonitorJobStatus, MonitorJobType, MonitorTriggerMode,
+)
+from modules.device.models import Device, DeviceStatus, DeviceType
 
 logger = get_logger("monitor")
 
@@ -17,6 +20,208 @@ THRESHOLDS = {
     "cpu_usage": {"warning": 70, "minor": 80, "major": 90, "critical": 95},
     "memory_usage": {"warning": 75, "minor": 85, "major": 92, "critical": 97},
 }
+
+
+def _to_iso(value):
+    if value is None:
+        return None
+    isoformat = getattr(value, "isoformat", None)
+    if callable(isoformat):
+        return isoformat()
+    return str(value)
+
+
+class MonitorService:
+    @staticmethod
+    def build_command_profile(device: Device) -> dict[str, str]:
+        device_type = getattr(device.device_type, "value", device.device_type)
+        protocol_command = "display lldp neighbor brief"
+        if device_type in (DeviceType.ROUTER.value, DeviceType.SWITCH_L3.value):
+            protocol_command = "display ospf peer brief"
+        elif device_type == DeviceType.SWITCH_L2.value:
+            protocol_command = "display stp brief"
+
+        return {
+            "cpu": "display cpu-usage",
+            "memory": "display memory-usage",
+            "interface": "display interface brief",
+            "protocol": protocol_command,
+        }
+
+    @staticmethod
+    async def get_trend_series(
+        db: AsyncSession,
+        topology_id: int | None = None,
+        device_id: int | None = None,
+        metric_type: str | None = None,
+        limit: int = 50,
+    ) -> dict:
+        metric_query = select(MetricRecord).join(Device)
+        if topology_id is not None:
+            metric_query = metric_query.where(Device.topology_id == topology_id)
+        if device_id is not None:
+            metric_query = metric_query.where(MetricRecord.device_id == device_id)
+        if metric_type:
+            try:
+                metric_query = metric_query.where(MetricRecord.metric_type == MetricType(metric_type))
+            except ValueError:
+                metric_query = metric_query.where(False)
+
+        metric_query = metric_query.order_by(MetricRecord.collected_at.asc()).limit(limit * 20)
+        metric_rows = (await db.execute(metric_query)).scalars().all()
+
+        metric_series: dict[str, list[dict]] = {}
+        for row in metric_rows:
+            key = row.metric_type.value if hasattr(row.metric_type, "value") else str(row.metric_type)
+            metric_series.setdefault(key, []).append({
+                "time": _to_iso(row.collected_at),
+                "value": row.value,
+                "device_id": row.device_id,
+                "unit": row.unit,
+            })
+
+        alarm_query = select(Alarm).join(Device)
+        if topology_id is not None:
+            alarm_query = alarm_query.where(Device.topology_id == topology_id)
+        if device_id is not None:
+            alarm_query = alarm_query.where(Alarm.device_id == device_id)
+        alarm_query = alarm_query.order_by(Alarm.fired_at.asc()).limit(limit)
+        alarm_rows = (await db.execute(alarm_query)).scalars().all()
+        alarm_series = [
+            {
+                "time": _to_iso(alarm.fired_at),
+                "device_id": alarm.device_id,
+                "alarm_type": alarm.alarm_type,
+                "severity": alarm.severity,
+                "status": alarm.status.value if hasattr(alarm.status, "value") else alarm.status,
+            }
+            for alarm in alarm_rows
+        ]
+
+        return {
+            "metrics": metric_series,
+            "alarms": alarm_series,
+            "summary": {
+                "metric_points": sum(len(points) for points in metric_series.values()),
+                "alarm_points": len(alarm_series),
+            },
+        }
+
+    @staticmethod
+    def _job_to_dict(job: MonitorJob) -> dict:
+        return {
+            "id": job.id,
+            "topology_id": job.topology_id,
+            "job_type": job.job_type.value if hasattr(job.job_type, "value") else job.job_type,
+            "trigger_mode": job.trigger_mode.value if hasattr(job.trigger_mode, "value") else job.trigger_mode,
+            "status": job.status.value if hasattr(job.status, "value") else job.status,
+            "triggered_by": job.triggered_by,
+            "device_count": job.device_count,
+            "success_count": job.success_count,
+            "failure_count": job.failure_count,
+            "error_message": job.error_message,
+            "summary": json.loads(job.summary_json) if job.summary_json else None,
+            "report": json.loads(job.report_json) if job.report_json else None,
+            "started_at": _to_iso(job.started_at),
+            "finished_at": _to_iso(job.finished_at),
+            "created_at": _to_iso(job.created_at),
+        }
+
+    @staticmethod
+    async def _run_job(
+        db: AsyncSession,
+        topology_id: int,
+        job_type: MonitorJobType,
+        triggered_by: int | None,
+        trigger_mode: MonitorTriggerMode,
+    ) -> dict:
+        now = datetime.utcnow()
+        job = MonitorJob(
+            topology_id=topology_id,
+            job_type=job_type,
+            trigger_mode=trigger_mode,
+            status=MonitorJobStatus.PENDING,
+            triggered_by=triggered_by,
+            started_at=now,
+        )
+        db.add(job)
+        await db.commit()
+        await db.refresh(job)
+
+        job.status = MonitorJobStatus.RUNNING
+        await db.commit()
+
+        collector = MetricCollector(db)
+        try:
+            summary = await collector.collect_all_devices(topology_id)
+            job.device_count = summary["success"] + summary["failed"] + summary["skipped"]
+            job.success_count = summary["success"]
+            job.failure_count = summary["failed"]
+            job.summary_json = json.dumps(summary, ensure_ascii=False, default=str)
+            job.error_message = "; ".join(summary["errors"][:3]) if summary["errors"] else None
+            job.status = MonitorJobStatus.FAILED if summary["failed"] else MonitorJobStatus.SUCCESS
+
+            report = None
+            if job_type == MonitorJobType.INSPECTION:
+                trend = await MonitorService.get_trend_series(db, topology_id=topology_id)
+                report = {
+                    "topology_id": topology_id,
+                    "metric_types": sorted(trend["metrics"].keys()),
+                    "alarm_count": len(trend["alarms"]),
+                    "alarm_severities": sorted({item["severity"] for item in trend["alarms"]}),
+                    "summary": trend["summary"],
+                    "collection": summary,
+                }
+                job.report_json = json.dumps(report, ensure_ascii=False, default=str)
+
+            job.finished_at = datetime.utcnow()
+            await db.commit()
+            await db.refresh(job)
+            result = {"task": MonitorService._job_to_dict(job), "summary": summary}
+            if report is not None:
+                result["report"] = report
+            return result
+        except Exception as exc:
+            job.status = MonitorJobStatus.FAILED
+            job.error_message = type(exc).__name__
+            job.finished_at = datetime.utcnow()
+            await db.commit()
+            await db.refresh(job)
+            raise
+
+    @staticmethod
+    async def run_collection(
+        db: AsyncSession,
+        topology_id: int,
+        triggered_by: int | None = None,
+        trigger_mode: MonitorTriggerMode = MonitorTriggerMode.MANUAL,
+    ) -> dict:
+        return await MonitorService._run_job(db, topology_id, MonitorJobType.COLLECTION, triggered_by, trigger_mode)
+
+    @staticmethod
+    async def run_inspection(
+        db: AsyncSession,
+        topology_id: int,
+        triggered_by: int | None = None,
+        trigger_mode: MonitorTriggerMode = MonitorTriggerMode.MANUAL,
+    ) -> dict:
+        return await MonitorService._run_job(db, topology_id, MonitorJobType.INSPECTION, triggered_by, trigger_mode)
+
+    @staticmethod
+    async def list_jobs(
+        db: AsyncSession,
+        topology_id: int | None = None,
+        job_type: MonitorJobType | None = None,
+        limit: int = 50,
+    ) -> list[dict]:
+        query = select(MonitorJob)
+        if topology_id is not None:
+            query = query.where(MonitorJob.topology_id == topology_id)
+        if job_type is not None:
+            query = query.where(MonitorJob.job_type == job_type)
+        query = query.order_by(MonitorJob.created_at.desc()).limit(limit)
+        rows = (await db.execute(query)).scalars().all()
+        return [MonitorService._job_to_dict(job) for job in rows]
 
 
 class MetricCollector:
@@ -27,6 +232,8 @@ class MetricCollector:
         self._semaphore = asyncio.Semaphore(self.settings.monitor_batch_size)
 
     async def collect_all_devices(self, topology_id: int) -> dict:
+        from modules.device.service import DeviceService
+
         devices = await DeviceService.get_devices_by_topology(self.db, topology_id, status=DeviceStatus.ONLINE)
         results = {"success": 0, "failed": 0, "skipped": 0, "errors": []}
 
@@ -74,7 +281,9 @@ class MetricCollector:
 
     async def _collect_via_ssh(self, device: Device) -> dict:
         from engines.netmiko_exec import NetmikoExecutor
+        from modules.device.service import DeviceService
         credentials = await DeviceService.get_device_credentials(device)
+        command_profile = MonitorService.build_command_profile(device)
         executor = NetmikoExecutor(
             host=device.mgmt_ip, username=credentials["username"],
             password=credentials["password"], timeout=self.settings.ssh_connect_timeout
@@ -84,21 +293,21 @@ class MetricCollector:
         try:
             await executor.connect()
 
-            cpu_output = await executor.send_command("display cpu-usage")
+            cpu_output = await executor.send_command(command_profile["cpu"])
             cpu_value = self._parse_cpu(cpu_output)
             if cpu_value is not None:
                 metrics["cpu_usage"] = {"value": cpu_value, "unit": "%"}
 
-            mem_output = await executor.send_command("display memory-usage")
+            mem_output = await executor.send_command(command_profile["memory"])
             mem_value = self._parse_memory(mem_output)
             if mem_value is not None:
                 metrics["memory_usage"] = {"value": mem_value, "unit": "%"}
 
-            intf_output = await executor.send_command("display interface brief")
+            intf_output = await executor.send_command(command_profile["interface"])
             intf_stats = self._parse_interfaces(intf_output)
             metrics.update(intf_stats)
 
-            ospf_output = await executor.send_command("display ospf peer brief")
+            ospf_output = await executor.send_command(command_profile["protocol"])
             ospf_count = self._parse_ospf_neighbors(ospf_output)
             metrics["ospf_neighbor_count"] = {"value": ospf_count, "unit": "count"}
 

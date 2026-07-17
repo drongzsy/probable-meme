@@ -282,3 +282,37 @@ V6.0 阶段3代码、迁移、自动化测试、真实Excel预检、eNSP只读�
 - `ConfigVerifier`仅保留纯差异函数；状态转换、锁、审计、受控回读和回滚唯一由`DeployService.execute_task/verify_task`处理。旧路由继续返回409。
 - 删除后阶段4回归：`121 passed, 57 deselected, 32 warnings in 24.16s`，覆盖部署、确认、写锁、WebSSH锁拒绝、模拟、验证、回滚和旧路由封禁。
 - 未执行真实eNSP写入/回滚、数据库迁移或push。阶段4交接已完成；后续仅处理独立的认证/WebSocket测试债务。
+
+## 2026-07-17 阶段5：监控告警与巡检
+
+- 当前阶段：V6.0 阶段5已完成；监控告警与巡检已落地并完成本地/只读验证。
+- 已完成后端监控增强：
+  - `MonitorService` 新增设备类型命令配置、趋势查询、采集任务、巡检任务与报告汇总。
+  - `MonitorJob` 记录采集/巡检任务状态、摘要和报告。
+  - `MonitorTriggerMode`、`MonitorJobType`、`MonitorJobStatus` 已加入模型层。
+- 已完成路由增强：
+  - `/monitor/trends`
+  - `/monitor/inspections/{topology_id}`
+  - `/monitor/tasks`
+  - `/alarms` 返回设备名与更多时间字段。
+- 已完成前端改造：
+  - `sim-frontend/src/views/monitor/MonitorDashboardView.vue` 改为读取后端真实趋势数据。
+  - 新增巡检任务表与巡检触发按钮。
+  - `sim-frontend/src/api/monitor.ts` 补齐趋势、任务、巡检 API。
+- 已完成调度器骨架：
+  - `backend/scheduler/monitor_scheduler.py` 就位，默认关闭，避免干扰现有测试环境。
+  - `backend/core/config.py` 新增 `monitor_scheduler_enabled`。
+- 已刷新只读 eNSP 基线：
+  - `bash -lc 'set -a; source /mnt/d/IP仿真工作台项目/.env; set +a; cd /mnt/d/IP仿真工作台项目/.worktrees/stage4a-vrp-risk && timeout 300s python3 scripts/ensp_readonly_matrix.py --timeout 8'`
+  - 结果：`wrote .claude/ensp-readonly-command-matrix.md`，`ssh_success=21/21`
+- 后端验证：
+  - `cd backend && LOG_DIR=/tmp/stage5-logs PYTEST_ADDOPTS='-p no:cacheprovider' /mnt/d/IP仿真工作台项目/backend/.venv/bin/python -m pytest tests/test_monitor/test_workflow.py tests/test_monitor/test_router.py -q`
+  - 结果：`7 passed, 3 warnings in 4.58s`
+  - `git diff --check`：通过
+  - `backend/.venv/bin/python -m compileall modules scheduler main.py tests/test_monitor`：通过
+- 前端验证：
+  - `cd sim-frontend && npm run build`
+  - 结果：`1776 modules transformed`，`built in 2m 37s`
+- 环境备注：
+  - `pytest tests/test_api_full.py::TestMonitor::test_get_monitor_stats` 及同组 `client` 型 API 回归在当前工具环境下超长启动，`import main` 实测约 `78.92s`，单条 API 用例在 `240s/360s` 窗口内仍未收口。
+  - 已用不依赖客户端长启动的路由单测覆盖 `/monitor/trends`、`/monitor/inspections/{topology_id}` 和 `/monitor/tasks` 的参数转发与返回结构。

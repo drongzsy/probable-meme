@@ -8,8 +8,8 @@ from sqlalchemy import select, func
 from core.database import get_async_session
 from core.dependencies import get_current_user
 from core.logger import get_logger
-from modules.monitor.service import MetricCollector, AlarmService
-from modules.monitor.models import MetricRecord, Alarm, AlarmStatus
+from modules.monitor.service import MetricCollector, AlarmService, MonitorService
+from modules.monitor.models import MetricRecord, Alarm, AlarmStatus, MonitorJobType, MonitorTriggerMode
 from modules.device.models import Device, DeviceStatus
 
 logger = get_logger("monitor")
@@ -32,22 +32,73 @@ async def trigger_collection(topology_id: int, db: AsyncSession = Depends(get_as
     """触发指标采集"""
     if current_user["role"] not in ["admin"]:
         raise HTTPException(status_code=403, detail="需要管理员权限")
-    collector = MetricCollector(db)
-    result = await collector.collect_all_devices(topology_id)
-    return result
+    return await MonitorService.run_collection(db, topology_id, current_user["user_id"], MonitorTriggerMode.MANUAL)
+
+
+@router.post("/monitor/inspections/{topology_id}")
+async def run_inspection(topology_id: int, db: AsyncSession = Depends(get_async_session), current_user: dict = Depends(get_current_user)):
+    """触发巡检任务"""
+    if current_user["role"] not in ["admin"]:
+        raise HTTPException(status_code=403, detail="需要管理员权限")
+    return await MonitorService.run_inspection(db, topology_id, current_user["user_id"], MonitorTriggerMode.MANUAL)
+
+
+@router.get("/monitor/trends")
+async def get_monitor_trends(
+    topology_id: int | None = None,
+    device_id: int | None = None,
+    metric_type: str | None = None,
+    limit: int = Query(50, le=200),
+    db: AsyncSession = Depends(get_async_session),
+    current_user: dict = Depends(get_current_user),
+):
+    """获取监控趋势"""
+    return await MonitorService.get_trend_series(db, topology_id=topology_id, device_id=device_id, metric_type=metric_type, limit=limit)
+
+
+@router.get("/monitor/tasks")
+async def list_monitor_tasks(
+    topology_id: int | None = None,
+    job_type: str | None = None,
+    limit: int = Query(50, le=200),
+    db: AsyncSession = Depends(get_async_session),
+    current_user: dict = Depends(get_current_user),
+):
+    """获取监控任务列表"""
+    parsed_job_type = None
+    if job_type:
+        parsed_job_type = MonitorJobType(job_type)
+    return await MonitorService.list_jobs(db, topology_id=topology_id, job_type=parsed_job_type, limit=limit)
 
 
 @router.get("/alarms")
 async def list_alarms(status: str = None, device_id: int = None, limit: int = Query(100, le=1000), db: AsyncSession = Depends(get_async_session), current_user: dict = Depends(get_current_user)):
     """获取告警列表"""
-    query = select(Alarm)
+    query = select(Alarm, Device.hostname).join(Device, Device.id == Alarm.device_id)
     if status:
         query = query.where(Alarm.status == AlarmStatus(status))
     if device_id:
         query = query.where(Alarm.device_id == device_id)
-    query = query.limit(limit)
-    result = await db.execute(query.order_by(Alarm.created_at.desc()))
-    return [{"id": a.id, "device_id": a.device_id, "alarm_type": a.alarm_type, "severity": a.severity, "message": a.message, "status": a.status.value, "fired_at": a.fired_at.isoformat()} for a in result.scalars().all()]
+    query = query.order_by(Alarm.created_at.desc()).limit(limit)
+    result = await db.execute(query)
+    return [
+        {
+            "id": alarm.id,
+            "device_id": alarm.device_id,
+            "device_name": hostname,
+            "alarm_type": alarm.alarm_type,
+            "severity": alarm.severity,
+            "message": alarm.message,
+            "metric_value": alarm.metric_value,
+            "threshold": alarm.threshold,
+            "status": alarm.status.value,
+            "fired_at": alarm.fired_at.isoformat() if alarm.fired_at else None,
+            "acknowledged_at": alarm.acknowledged_at.isoformat() if alarm.acknowledged_at else None,
+            "resolved_at": alarm.resolved_at.isoformat() if alarm.resolved_at else None,
+            "closed_at": alarm.closed_at.isoformat() if alarm.closed_at else None,
+        }
+        for alarm, hostname in result.all()
+    ]
 
 
 @router.put("/alarms/{alarm_id}/acknowledge")
