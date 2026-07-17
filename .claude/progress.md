@@ -275,3 +275,10 @@ V6.0 阶段3代码、迁移、自动化测试、真实Excel预检、eNSP只读�
 - 无问题确认：4E定向回归`8 passed, 79 deselected, 20 warnings in 21.67s`；差异比较单元测试与旧事务409测试`7 passed`；`git diff --check`、Python编译、高置信度私钥/AWS Key扫描通过；前端`vue-tsc && vite build`通过（1775 modules，1m24s）。
 - 真实动作状态：未执行真实eNSP写入/回滚、数据库迁移或push；所有真实路径仅mock验证。
 - 是否允许进入下一阶段：阶段4部署链路允许收口并本地提交；阶段5开始前应先确认上述非阶段4测试债务的归属与修复计划。
+
+## 2026-07-17 阶段4审计整改与最终交接
+
+- 根据阶段4完整代码审计，已物理删除无调用方的旧真实下发实现：`DeployService.create_deploy_task`、其旧备份/批量回滚辅助方法、`modules/deploy/deploy_transaction.py`及对应旧单测。
+- `ConfigVerifier`仅保留纯差异函数；状态转换、锁、审计、受控回读和回滚唯一由`DeployService.execute_task/verify_task`处理。旧路由继续返回409。
+- 删除后阶段4回归：`121 passed, 57 deselected, 32 warnings in 24.16s`，覆盖部署、确认、写锁、WebSSH锁拒绝、模拟、验证、回滚和旧路由封禁。
+- 未执行真实eNSP写入/回滚、数据库迁移或push。阶段4交接已完成；后续仅处理独立的认证/WebSocket测试债务。

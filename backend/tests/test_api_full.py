@@ -466,7 +466,7 @@ class TestDeploy:
         assert config not in audit.detail
 
     @pytest.mark.asyncio
-    async def test_create_deploy_task(self, client, test_session_factory, monkeypatch):
+    async def test_create_pending_deploy_task(self, client, test_session_factory):
         """创建配置下发任务"""
         token = await _setup_admin_user(test_session_factory)
         topo_resp = await client.post("/api/v1/topologies", json={
@@ -481,11 +481,6 @@ class TestDeploy:
         # 设置设备状态为online
         await client.put(f"/api/v1/devices/{device_id}/status",
                          params={"status": "online"}, headers=auth_header(token))
-        from modules.deploy.service import DeployService
-        monkeypatch.setattr(
-            DeployService, "_backup_config",
-            AsyncMock(side_effect=AssertionError("must not backup or connect device")),
-        )
         resp = await client.post("/api/v1/deploy", json={
             "device_ids": [device_id],
             "config_content": "sysname TestRouter",
