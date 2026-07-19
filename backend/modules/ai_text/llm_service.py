@@ -36,7 +36,7 @@ def strip_markdown_json(text: str) -> str:
     return text.strip()
 
 import time
-from typing import AsyncIterator, Optional
+from typing import Any, AsyncIterator, Optional
 
 from sqlalchemy import select, func
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -152,6 +152,47 @@ class LLMService:
                 safe_commands.append(cmd)
         return safe_commands, warnings
 
+    @staticmethod
+    def _ensure_list(value: object) -> list[str]:
+        if not isinstance(value, list):
+            return []
+        return [str(item) for item in value if item is not None and str(item).strip()]
+
+    @staticmethod
+    def _safe_load_json(response: str, fallback: dict[str, Any]) -> dict[str, Any]:
+        try:
+            parsed = json.loads(strip_markdown_json(response))
+            if isinstance(parsed, dict):
+                return parsed
+        except json.JSONDecodeError:
+            pass
+        return fallback
+
+    def _build_default_report(self, title: str, source_text: str, context: Optional[str] = None) -> dict[str, Any]:
+        preview = [line.strip() for line in source_text.splitlines() if line.strip()][:5]
+        summary = context or "已根据输入生成报告草稿。"
+        return {
+            "title": title,
+            "summary": summary,
+            "key_findings": preview,
+            "root_causes": [],
+            "impact_analysis": [],
+            "recommendations": [],
+            "report_text": "\n".join([f"# {title}", "", summary, "", source_text[:3000]]).strip(),
+        }
+
+    def _build_default_coach(self, goal: str, scenario: str, current_step: Optional[str] = None) -> dict[str, Any]:
+        preview = [line.strip() for line in scenario.splitlines() if line.strip()][:5]
+        return {
+            "goal": goal,
+            "summary": "已根据当前训练场景给出下一步建议。",
+            "next_steps": [step for step in [current_step.strip() if current_step else None, preview[0] if preview else None] if step],
+            "corrections": [],
+            "explanations": preview,
+            "risk_notes": [],
+            "coach_text": "\n".join([f"目标: {goal}", "", scenario[:3000]]).strip(),
+        }
+
     async def generate_cli_commands(
         self,
         natural_language: str,
@@ -256,6 +297,12 @@ class LLMService:
             "validation_results": validation_results,
             "all_passed": all_passed,
             "high_risk_commands": high_risk,
+            "risk_level": "dangerous" if high_risk else ("safe" if all_passed else "warning"),
+            "validation_suggestions": [
+                item["message"]
+                for item in validation_results
+                if not item.get("passed") and item.get("message")
+            ],
         }
 
         await self._log_request(
@@ -284,14 +331,107 @@ class LLMService:
         response = await self.provider.generate(prompt, system=self.SYSTEM_PROMPT)
         logger.info("review_config_raw_response", response=response[:500])
 
-        try:
-            result = json.loads(strip_markdown_json(response))
-        except json.JSONDecodeError:
-            result = {"issues": [], "summary": response}
+        fallback = {
+            "issues": [],
+            "summary": response,
+            "risk_level": "unknown",
+            "validation_suggestions": [],
+            "warnings": [],
+        }
+        result = self._safe_load_json(response, fallback)
+        result.setdefault("issues", [])
+        result.setdefault("summary", response)
+        result.setdefault("risk_level", "unknown")
+        result.setdefault("validation_suggestions", [])
+        result.setdefault("warnings", [])
+        result["issues"] = [issue for issue in result["issues"] if isinstance(issue, dict)]
 
         await self._log_request(
             "review_config",
             config_text[:500],
+            json.dumps(result, ensure_ascii=False),
+            start,
+        )
+        return result
+
+    async def generate_report(
+        self,
+        title: str,
+        source_text: str,
+        context: Optional[str] = None,
+    ) -> dict:
+        """生成AI报告助手输出"""
+        prompt = f"""请基于以下材料生成华为VRP/IP运维报告，要求输出严格JSON。
+
+报告标题: {title}
+附加上下文: {context or '无'}
+
+原始材料:
+{source_text}
+
+输出格式:
+{{"title": "{title}", "summary": "一句话概括", "key_findings": ["关键发现"], "root_causes": ["根因"], "impact_analysis": ["影响分析"], "recommendations": ["建议"], "report_text": "适合直接展示的完整报告文本"}}"""
+
+        start = time.time()
+        response = await self.provider.generate(prompt, system=self.SYSTEM_PROMPT)
+        result = self._safe_load_json(response, self._build_default_report(title, source_text, context))
+        result.setdefault("title", title)
+        result.setdefault("summary", "已生成报告草稿。")
+        result.setdefault("key_findings", [])
+        result.setdefault("root_causes", [])
+        result.setdefault("impact_analysis", [])
+        result.setdefault("recommendations", [])
+        result.setdefault("report_text", response or "")
+        result["key_findings"] = self._ensure_list(result.get("key_findings"))
+        result["root_causes"] = self._ensure_list(result.get("root_causes"))
+        result["impact_analysis"] = self._ensure_list(result.get("impact_analysis"))
+        result["recommendations"] = self._ensure_list(result.get("recommendations"))
+
+        await self._log_request(
+            "generate_report",
+            title,
+            json.dumps(result, ensure_ascii=False),
+            start,
+        )
+        return result
+
+    async def coach_training(
+        self,
+        goal: str,
+        scenario: str,
+        current_step: Optional[str] = None,
+        history: Optional[str] = None,
+    ) -> dict:
+        """生成AI实训教练建议"""
+        prompt = f"""你是IP仿真运维工作台的实训教练。请基于以下内容输出严格JSON，帮助用户下一步完成训练。
+
+训练目标: {goal}
+当前步骤: {current_step or '无'}
+历史操作: {history or '无'}
+场景与状态:
+{scenario}
+
+输出格式:
+{{"goal": "{goal}", "summary": "简要总结", "next_steps": ["下一步操作"], "corrections": ["纠错建议"], "explanations": ["知识解释"], "risk_notes": ["风险提示"], "coach_text": "可直接展示的教练说明"}}"""
+
+        start = time.time()
+        response = await self.provider.generate(prompt, system=self.SYSTEM_PROMPT)
+        result = self._safe_load_json(response, self._build_default_coach(goal, scenario, current_step))
+        result.setdefault("goal", goal)
+        result.setdefault("summary", "已生成训练建议。")
+        result.setdefault("next_steps", [])
+        result.setdefault("corrections", [])
+        result.setdefault("explanations", [])
+        result.setdefault("risk_notes", [])
+        result.setdefault("coach_text", response or "")
+        result["next_steps"] = self._ensure_list(result.get("next_steps"))
+        result["corrections"] = self._ensure_list(result.get("corrections"))
+        result["explanations"] = self._ensure_list(result.get("explanations"))
+        result["risk_notes"] = self._ensure_list(result.get("risk_notes"))
+
+        await self._log_request(
+            "coach_training",
+            goal,
             json.dumps(result, ensure_ascii=False),
             start,
         )

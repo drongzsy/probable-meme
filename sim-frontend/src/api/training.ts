@@ -86,3 +86,11 @@ export function getOperationLogs(sessionId: number) {
 export function exportLogsJsonl(sessionId: number) {
   return request.get(`/training/sessions/${sessionId}/logs/jsonl`)
 }
+
+export function getTrainingHint(sessionId: number) {
+  return request.get(`/training/sessions/${sessionId}/hint`)
+}
+
+export function getTrainingReport(sessionId: number) {
+  return request.get(`/training/sessions/${sessionId}/report`)
+}

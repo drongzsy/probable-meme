@@ -30,6 +30,9 @@ class ReviewRequest(BaseModel):
 class ReviewResponse(BaseModel):
     issues: list[ReviewIssue]
     summary: str
+    risk_level: Optional[str] = None
+    validation_suggestions: list[str] = Field(default_factory=list)
+    warnings: list[str] = Field(default_factory=list)
 
 
 class AskRequest(BaseModel):
@@ -60,6 +63,45 @@ class GenerateValidateResponse(BaseModel):
     validation_results: list[ValidationResult]
     all_passed: bool
     high_risk_commands: list[str]
+    risk_level: Optional[str] = None
+    validation_suggestions: list[str] = Field(default_factory=list)
+
+
+class ReportRequest(BaseModel):
+    """AI报告助手请求"""
+    title: str = Field(..., min_length=1, max_length=200, description="报告标题")
+    source_text: str = Field(..., min_length=1, max_length=20000, description="日志、差异或事件原文")
+    context: Optional[str] = Field(None, max_length=5000, description="附加上下文")
+
+
+class ReportResponse(BaseModel):
+    """AI报告助手响应"""
+    title: str
+    summary: str
+    key_findings: list[str] = Field(default_factory=list)
+    root_causes: list[str] = Field(default_factory=list)
+    impact_analysis: list[str] = Field(default_factory=list)
+    recommendations: list[str] = Field(default_factory=list)
+    report_text: str
+
+
+class CoachRequest(BaseModel):
+    """AI实训教练请求"""
+    goal: str = Field(..., min_length=1, max_length=200, description="训练目标")
+    scenario: str = Field(..., min_length=1, max_length=20000, description="训练场景或当前状态")
+    current_step: Optional[str] = Field(None, max_length=5000, description="当前操作步骤")
+    history: Optional[str] = Field(None, max_length=10000, description="历史操作记录")
+
+
+class CoachResponse(BaseModel):
+    """AI实训教练响应"""
+    goal: str
+    summary: str
+    next_steps: list[str] = Field(default_factory=list)
+    corrections: list[str] = Field(default_factory=list)
+    explanations: list[str] = Field(default_factory=list)
+    risk_notes: list[str] = Field(default_factory=list)
+    coach_text: str
 
 
 class FeedbackRequest(BaseModel):

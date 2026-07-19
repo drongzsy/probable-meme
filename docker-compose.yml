@@ -25,6 +25,16 @@ services:
       - LLM_MODEL=qwen/qwen3.5-35b-a3b
       - LLM_TEMPERATURE=0.3
       - LLM_MAX_TOKENS=2048
+      - KNOWLEDGE_PROVIDER=${KNOWLEDGE_PROVIDER:-anythingllm}
+      - KNOWLEDGE_BASE_URL=${KNOWLEDGE_BASE_URL:-http://127.0.0.1:3001}
+      - KNOWLEDGE_API_KEY=${KNOWLEDGE_API_KEY}
+      - KNOWLEDGE_WORKSPACE_SLUG=${KNOWLEDGE_WORKSPACE_SLUG:-ip-ops-kb}
+      - KNOWLEDGE_WORKSPACE_ID=${KNOWLEDGE_WORKSPACE_ID:-1}
+      - KNOWLEDGE_TOP_K=${KNOWLEDGE_TOP_K:-4}
+      - KNOWLEDGE_SIMILARITY_THRESHOLD=${KNOWLEDGE_SIMILARITY_THRESHOLD:-0.25}
+      - KNOWLEDGE_MAX_UPLOAD_MB=${KNOWLEDGE_MAX_UPLOAD_MB:-10}
+      - KNOWLEDGE_MAX_UPLOAD_FILES=${KNOWLEDGE_MAX_UPLOAD_FILES:-20}
+      - KNOWLEDGE_REQUEST_TIMEOUT=${KNOWLEDGE_REQUEST_TIMEOUT:-60}
       - DEVICE_DEFAULT_USERNAME=${DEVICE_DEFAULT_USERNAME}
       - DEVICE_DEFAULT_PASSWORD=${DEVICE_DEFAULT_PASSWORD}
     volumes:
@@ -115,8 +125,8 @@ services:
     restart: unless-stopped
 
   rag-webui:
-    # TODO: confirm actual image name and tag before deployment
-    image: <rag-webui-image:latest>
+    profiles: ["ragwebui"]
+    image: ${RAGWEBUI_IMAGE:-ragwebui:latest}
     container_name: sim-rag
     network_mode: host
     environment:

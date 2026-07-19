@@ -13,6 +13,7 @@ from modules.system.models import SystemConfig, BackgroundTask, TaskStatus
 def mock_db():
     db = AsyncMock(spec=AsyncSession)
     db.add = MagicMock()
+    db.flush = AsyncMock()
     db.commit = AsyncMock()
     db.refresh = AsyncMock()
     db.execute = AsyncMock()
@@ -51,7 +52,8 @@ class TestSystemServiceSetConfig:
         mock_db.execute.return_value = MagicMock(scalar_one_or_none=MagicMock(return_value=None))
         result = await SystemService.set_config(mock_db, "new.key", "value", "desc", "admin")
         mock_db.add.assert_called_once()
-        mock_db.commit.assert_awaited_once()
+        mock_db.flush.assert_awaited_once()
+        mock_db.refresh.assert_awaited_once()
 
     @pytest.mark.asyncio
     async def test_set_config_update(self, mock_db):
@@ -60,7 +62,18 @@ class TestSystemServiceSetConfig:
         result = await SystemService.set_config(mock_db, "existing.key", "new_val", None, "admin")
         assert existing.config_value == "new_val"
         assert existing.updated_by == "admin"
-        mock_db.commit.assert_awaited_once()
+        mock_db.flush.assert_awaited_once()
+        mock_db.refresh.assert_awaited_once()
+
+    @pytest.mark.asyncio
+    async def test_set_config_keep_existing_when_value_none(self, mock_db):
+        existing = SystemConfig(config_key="existing.key", config_value="keep-me")
+        mock_db.execute.return_value = MagicMock(scalar_one_or_none=MagicMock(return_value=existing))
+        result = await SystemService.set_config(mock_db, "existing.key", None, None, "admin")
+        assert existing.config_value == "keep-me"
+        assert existing.updated_by == "admin"
+        mock_db.flush.assert_awaited_once()
+        mock_db.refresh.assert_awaited_once()
 
 
 class TestSystemServiceDeleteConfig:
@@ -88,6 +101,60 @@ class TestSystemServiceListConfigs:
         mock_db.execute.return_value = mock_result
         result = await SystemService.list_configs(mock_db)
         assert len(result) == 2
+
+
+class TestSystemServiceSerialization:
+    def test_serialize_config_masks_secret(self):
+        config = SystemConfig(config_key="llm.api_key", config_value="secret-value", description="api")
+        config.id = 1
+        serialized = SystemService.serialize_config(config)
+        assert serialized["is_secret"] is True
+        assert serialized["config_value"] == "******"
+
+    def test_serialize_config_keeps_non_secret_visible(self):
+        config = SystemConfig(config_key="topology.name", config_value="core", description="topology")
+        config.id = 2
+        serialized = SystemService.serialize_config(config)
+        assert serialized["is_secret"] is False
+        assert serialized["config_value"] == "core"
+
+
+class TestSystemServiceSecretDetection:
+    def test_is_secret_key_exact(self):
+        assert SystemService._is_secret_key("jwt_secret_key") is True
+        assert SystemService._is_secret_key("llm.api_key") is True
+
+    def test_is_secret_key_non_secret_suffix(self):
+        assert SystemService._is_secret_key("workflow_key") is False
+
+
+class TestSystemServiceRuntimeLLMConfig:
+    @pytest.mark.asyncio
+    async def test_get_llm_runtime_config_overrides_settings(self, mock_db):
+        from core import config as core_config
+
+        settings = core_config.Settings()
+        with patch("modules.system.service.get_settings", return_value=settings):
+            rows = [
+                SystemConfig(config_key="llm.provider", config_value="openai_compatible"),
+                SystemConfig(config_key="llm.base_url", config_value="http://ai.local"),
+                SystemConfig(config_key="llm.model", config_value="gpt-4o-mini"),
+                SystemConfig(config_key="llm.api_key", config_value="abc123"),
+                SystemConfig(config_key="llm.max_tokens", config_value="1024"),
+                SystemConfig(config_key="llm.temperature", config_value="0.2"),
+            ]
+            mock_result = MagicMock()
+            mock_result.scalars.return_value.all.return_value = rows
+            mock_db.execute.return_value = mock_result
+
+            runtime = await SystemService.get_llm_runtime_config(mock_db)
+
+        assert runtime["llm_provider"] == "openai_compatible"
+        assert runtime["llm_base_url"] == "http://ai.local"
+        assert runtime["llm_model"] == "gpt-4o-mini"
+        assert runtime["llm_api_key"] == "abc123"
+        assert runtime["llm_max_tokens"] == 1024
+        assert runtime["llm_temperature"] == 0.2
 
 
 class TestSystemServiceAuditLogs:

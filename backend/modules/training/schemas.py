@@ -156,3 +156,30 @@ class SessionResponse(BaseModel):
     started_at: Optional[str]
     completed_at: Optional[str]
     time_spent_seconds: Optional[int]
+
+
+class TrainingHintResponse(BaseModel):
+    session_id: int
+    lab_id: int
+    goal: str
+    summary: str
+    next_steps: list[str] = Field(default_factory=list)
+    corrections: list[str] = Field(default_factory=list)
+    explanations: list[str] = Field(default_factory=list)
+    risk_notes: list[str] = Field(default_factory=list)
+    coach_text: str
+    sources: list[dict] = Field(default_factory=list)
+
+
+class TrainingReportResponse(BaseModel):
+    session_id: int
+    lab_id: int
+    title: str
+    summary: str
+    key_findings: list[str] = Field(default_factory=list)
+    root_causes: list[str] = Field(default_factory=list)
+    impact_analysis: list[str] = Field(default_factory=list)
+    recommendations: list[str] = Field(default_factory=list)
+    timeline: list[dict] = Field(default_factory=list)
+    faults: list[dict] = Field(default_factory=list)
+    report_text: str

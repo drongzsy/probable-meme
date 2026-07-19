@@ -155,7 +155,36 @@
           </el-table>
           <div style="margin-top: 8px">
             <el-button size="small" @click="handleExportJsonl">导出JSONL日志</el-button>
+            <el-button size="small" type="primary" @click="handleLoadHint" :loading="hintLoading">获取训练提示</el-button>
+            <el-button size="small" type="success" @click="handleLoadReport" :loading="reportLoading">生成复盘报告</el-button>
           </div>
+        </div>
+
+        <div v-if="trainingHint || trainingReport" style="margin-top: 16px">
+          <el-divider content-position="left">训练辅助</el-divider>
+          <el-alert v-if="trainingHint" :title="trainingHint.summary" type="info" :closable="false" style="margin-bottom: 12px">
+            <template #default>
+              <div>
+                <div><strong>下一步</strong></div>
+                <ul>
+                  <li v-for="(item, index) in trainingHint.next_steps" :key="`next-${index}`">{{ item }}</li>
+                </ul>
+                <div><strong>纠错建议</strong></div>
+                <ul>
+                  <li v-for="(item, index) in trainingHint.corrections" :key="`fix-${index}`">{{ item }}</li>
+                </ul>
+              </div>
+            </template>
+          </el-alert>
+          <el-card v-if="trainingReport" shadow="never">
+            <template #header>
+              <div style="display: flex; justify-content: space-between; align-items: center">
+                <span>{{ trainingReport.title }}</span>
+                <el-tag type="success">复盘报告</el-tag>
+              </div>
+            </template>
+            <div style="white-space: pre-wrap; line-height: 1.7">{{ trainingReport.report_text }}</div>
+          </el-card>
         </div>
       </div>
       <template #footer>
@@ -173,6 +202,7 @@ import { ElMessageBox } from 'element-plus/es/components/message-box/index'
 import {
   listLabs, createLab, deleteLab, startSession, getSession,
   scoreSession, startSandbox, getOperationLogs, exportLogsJsonl,
+  getTrainingHint, getTrainingReport,
 } from '../../api/training'
 
 interface Lab {
@@ -210,6 +240,33 @@ interface OpLog {
   success: boolean
 }
 
+interface TrainingHint {
+  session_id: number
+  lab_id: number
+  goal: string
+  summary: string
+  next_steps: string[]
+  corrections: string[]
+  explanations: string[]
+  risk_notes: string[]
+  coach_text: string
+  sources: Record<string, unknown>[]
+}
+
+interface TrainingReport {
+  session_id: number
+  lab_id: number
+  title: string
+  summary: string
+  key_findings: string[]
+  root_causes: string[]
+  impact_analysis: string[]
+  recommendations: string[]
+  timeline: Record<string, unknown>[]
+  faults: Record<string, unknown>[]
+  report_text: string
+}
+
 const loading = ref(false)
 const submitting = ref(false)
 const searchText = ref('')
@@ -218,6 +275,10 @@ const showCreateDialog = ref(false)
 const showSessionDialog = ref(false)
 const currentSession = ref<Session | null>(null)
 const operationLogs = ref<OpLog[]>([])
+const trainingHint = ref<TrainingHint | null>(null)
+const trainingReport = ref<TrainingReport | null>(null)
+const hintLoading = ref(false)
+const reportLoading = ref(false)
 
 const createForm = ref({
   title: '',
@@ -328,6 +389,8 @@ async function loadSession(id: number) {
   try {
     currentSession.value = await getSession(id) as unknown as Session
     operationLogs.value = (await getOperationLogs(id)) as unknown as OpLog[]
+    trainingHint.value = null
+    trainingReport.value = null
     showSessionDialog.value = true
   } catch {
     ElMessage.error('加载会话失败')
@@ -358,6 +421,32 @@ async function handleExportJsonl() {
     URL.revokeObjectURL(url)
   } catch {
     ElMessage.error('导出失败')
+  }
+}
+
+async function handleLoadHint() {
+  if (!currentSession.value) return
+  hintLoading.value = true
+  try {
+    trainingHint.value = await getTrainingHint(currentSession.value.id) as unknown as TrainingHint
+    ElMessage.success('训练提示已生成')
+  } catch {
+    ElMessage.error('获取训练提示失败')
+  } finally {
+    hintLoading.value = false
+  }
+}
+
+async function handleLoadReport() {
+  if (!currentSession.value) return
+  reportLoading.value = true
+  try {
+    trainingReport.value = await getTrainingReport(currentSession.value.id) as unknown as TrainingReport
+    ElMessage.success('复盘报告已生成')
+  } catch {
+    ElMessage.error('生成复盘报告失败')
+  } finally {
+    reportLoading.value = false
   }
 }
 

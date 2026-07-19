@@ -5,9 +5,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.database import get_async_session
 from core.dependencies import get_current_user
+from modules.ai_text.llm_service import LLMService
+from modules.knowledge.service import KnowledgeService
+from modules.system.service import SystemService
 from modules.training.schemas import (
     FaultInjectRequest, LabCreate, LabUpdate, OperationLogCreate,
-    SandboxStartRequest, SessionCreate,
+    SandboxStartRequest, SessionCreate, TrainingHintResponse, TrainingReportResponse,
 )
 from modules.training.service import TrainingService
 
@@ -28,6 +31,15 @@ async def _require_session_owner(
     if not is_owner and not is_admin:
         raise HTTPException(status_code=403, detail="无权操作此会话")
     return session
+
+
+async def _get_ai_service(db: AsyncSession, current_user: dict) -> LLMService:
+    provider = await SystemService.build_llm_provider(db)
+    return LLMService(db=db, user_id=current_user.get("user_id"), provider=provider)
+
+
+def _get_knowledge_service() -> KnowledgeService:
+    return KnowledgeService.from_settings()
 
 
 # ── Lab 管理 ──────────────────────────────────────────────────────────
@@ -256,3 +268,125 @@ async def export_logs_jsonl(
 ):
     await _require_session_owner(session_id, db, current_user)
     return await TrainingService.export_operation_logs_jsonl(db, session_id)
+
+
+@router.get("/sessions/{session_id}/hint", response_model=TrainingHintResponse)
+async def get_training_hint(
+    session_id: int,
+    db: AsyncSession = Depends(get_async_session),
+    current_user: dict = Depends(get_current_user),
+):
+    """生成训练步骤提示。"""
+    await _require_session_owner(session_id, db, current_user)
+    snapshot = await TrainingService.build_session_snapshot(db, session_id)
+    knowledge_sources: list[dict] = []
+    try:
+        query_parts = [
+            snapshot["lab"].title,
+            *(snapshot["lab"].objectives or []),
+        ]
+        latest = snapshot["logs"][-1] if snapshot["logs"] else None
+        if latest:
+            query_parts.append(latest.get("command") or latest.get("action") or "")
+            query_parts.append(latest.get("result") or "")
+        query = "\n".join(part for part in query_parts if part)
+        if query:
+            knowledge_sources = await _get_knowledge_service().search(query, top_k=3)
+    except Exception:
+        knowledge_sources = []
+
+    try:
+        ai_service = await _get_ai_service(db, current_user)
+        coach = await ai_service.coach_training(
+            goal=snapshot["lab"].title,
+            scenario="\n".join([
+                f"训练目标: {snapshot['lab'].title}",
+                f"训练要求: {snapshot['lab'].objectives or []}",
+                f"当前会话状态: {snapshot['session'].status}",
+                f"最新操作: {snapshot['logs'][-1] if snapshot['logs'] else '无'}",
+                f"知识引用: {knowledge_sources[:3]}",
+            ]),
+            current_step=snapshot["logs"][-1].get("command") if snapshot["logs"] else None,
+            history="\n".join([str(item) for item in snapshot["logs"][-10:]]),
+        )
+        return {
+            "session_id": snapshot["session"].id,
+            "lab_id": snapshot["lab"].id,
+            "goal": snapshot["lab"].title,
+            "summary": coach.get("summary", "已生成训练提示。"),
+            "next_steps": coach.get("next_steps", []),
+            "corrections": coach.get("corrections", []),
+            "explanations": coach.get("explanations", []),
+            "risk_notes": coach.get("risk_notes", []),
+            "coach_text": coach.get("coach_text", ""),
+            "sources": knowledge_sources,
+        }
+    except Exception:
+        hint = TrainingService.build_training_hint(snapshot)
+        hint["sources"] = knowledge_sources
+        return hint
+
+
+@router.get("/sessions/{session_id}/report", response_model=TrainingReportResponse)
+async def get_training_report(
+    session_id: int,
+    db: AsyncSession = Depends(get_async_session),
+    current_user: dict = Depends(get_current_user),
+):
+    """生成训练复盘报告。"""
+    await _require_session_owner(session_id, db, current_user)
+    snapshot = await TrainingService.build_session_snapshot(db, session_id)
+    knowledge_sources: list[dict] = []
+    try:
+        query_parts = [
+            snapshot["lab"].title,
+            *(snapshot["lab"].objectives or []),
+            *(log.get("command", "") for log in snapshot["logs"][-5:]),
+        ]
+        query = "\n".join(part for part in query_parts if part)
+        if query:
+            knowledge_sources = await _get_knowledge_service().search(query, top_k=3)
+    except Exception:
+        knowledge_sources = []
+
+    source_lines = [
+        f"训练目标: {snapshot['lab'].title}",
+        f"训练要求: {snapshot['lab'].objectives or []}",
+        f"当前状态: {snapshot['session'].status}",
+        f"会话得分: {snapshot['session'].score}",
+        "操作记录:",
+        *[str(item) for item in snapshot["logs"]],
+        "知识引用:",
+        *[str(item) for item in knowledge_sources[:3]],
+    ]
+    source_text = "\n".join(source_lines)
+    try:
+        ai_service = await _get_ai_service(db, current_user)
+        report = await ai_service.generate_report(
+            title=f"{snapshot['lab'].title} 复盘报告",
+            source_text=source_text,
+            context="训练复盘与过程记录",
+        )
+        return {
+            "session_id": snapshot["session"].id,
+            "lab_id": snapshot["lab"].id,
+            "title": report.get("title", f"{snapshot['lab'].title} 复盘报告"),
+            "summary": report.get("summary", ""),
+            "key_findings": report.get("key_findings", []),
+            "root_causes": report.get("root_causes", []),
+            "impact_analysis": report.get("impact_analysis", []),
+            "recommendations": report.get("recommendations", []),
+            "timeline": snapshot["logs"],
+            "faults": [
+                {
+                    "id": fault.id,
+                    "fault_type": fault.fault_type.value,
+                    "resolved_correctly": fault.resolved_correctly,
+                    "device_id": fault.device_id,
+                }
+                for fault in snapshot["faults"]
+            ],
+            "report_text": report.get("report_text", ""),
+        }
+    except Exception:
+        return TrainingService.build_recap_report(snapshot)

@@ -23,6 +23,7 @@ class SystemConfigResponse(BaseModel):
     updated_by: Optional[str]
     created_at: datetime
     updated_at: datetime
+    is_secret: bool = False
 
     model_config = {"from_attributes": True}
 

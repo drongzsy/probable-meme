@@ -1,5 +1,26 @@
 <template>
   <div class="knowledge-view">
+    <el-card style="margin-bottom: 16px" shadow="never">
+      <div style="display: flex; justify-content: space-between; align-items: center; gap: 16px; flex-wrap: wrap">
+        <div>
+          <div style="font-weight: 600; margin-bottom: 4px">知识库状态</div>
+          <div style="color: #909399; font-size: 12px">
+            <span>Provider: {{ knowledgeHealth?.provider || 'unknown' }}</span>
+            <span style="margin-left: 12px">Workspace: {{ knowledgeHealth?.workspace_slug || '-' }}</span>
+            <span style="margin-left: 12px">文档数: {{ knowledgeHealth?.document_count ?? '-' }}</span>
+          </div>
+        </div>
+        <div style="display: flex; align-items: center; gap: 8px">
+          <el-tag :type="knowledgeHealth?.available ? 'success' : 'warning'">
+            {{ knowledgeHealth?.available ? '可用' : '降级' }}
+          </el-tag>
+          <el-button size="small" @click="loadHealth" :loading="healthLoading">刷新健康检查</el-button>
+        </div>
+      </div>
+      <div v-if="knowledgeHealth?.upload_policy" style="margin-top: 10px; color: #606266; font-size: 12px">
+        支持格式: {{ knowledgeHealth.upload_policy.allowed_extensions?.join(', ') }}，单文件最大 {{ knowledgeHealth.upload_policy.max_file_size_mb }}MB，单次最多 {{ knowledgeHealth.upload_policy.max_upload_files }} 个文件
+      </div>
+    </el-card>
     <el-tabs v-model="activeTab">
       <!-- 知识库问答 -->
       <el-tab-pane label="知识库问答" name="ask">
@@ -84,6 +105,8 @@ const activeTab = ref('ask')
 const loading = ref(false)
 const docsLoading = ref(false)
 const searchLoading = ref(false)
+const healthLoading = ref(false)
+const knowledgeHealth = ref<any>(null)
 
 // 上传配置
 const uploadUrl = '/api/v1/ai/knowledge/upload'
@@ -138,6 +161,17 @@ const loadDocuments = async () => {
   }
 }
 
+const loadHealth = async () => {
+  healthLoading.value = true
+  try {
+    knowledgeHealth.value = await request.get('/ai/knowledge/health')
+  } catch {
+    knowledgeHealth.value = { available: false, provider: 'anythingllm' }
+  } finally {
+    healthLoading.value = false
+  }
+}
+
 const handleDelete = async (doc: any) => {
   try {
     await ElMessageBox.confirm('确定删除该文档？', '提示', { type: 'warning' })
@@ -175,6 +209,7 @@ const handleSearch = async () => {
 
 onMounted(() => {
   loadDocuments()
+  loadHealth()
 })
 </script>
 

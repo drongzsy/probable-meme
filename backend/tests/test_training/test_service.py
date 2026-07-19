@@ -1,6 +1,7 @@
 """实训模块服务测试"""
 import json
 import pytest
+from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock, MagicMock
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -239,9 +240,106 @@ class TestScoringEngine:
 
 class TestIdempotencyGuard:
     @pytest.mark.asyncio
+    async def test_complete_session_accepts_mysql_naive_started_at(self, mock_db):
+        mock_session = MagicMock()
+        mock_session.status = "in_progress"
+        mock_session.started_at = (
+            datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(seconds=5)
+        )
+        mock_db.get.return_value = mock_session
+
+        result = await TrainingService.complete_session(mock_db, 1)
+
+        assert result["time_spent_seconds"] >= 5
+        assert mock_session.status == "completed"
+        assert mock_session.completed_at.tzinfo is not None
+        mock_db.commit.assert_awaited_once()
+
+    @pytest.mark.asyncio
     async def test_complete_session_rejects_non_in_progress(self, mock_db):
         mock_session = MagicMock()
         mock_session.status = "completed"
         mock_db.get.return_value = mock_session
         with pytest.raises(ValueError, match="会话不在进行中"):
             await TrainingService.complete_session(mock_db, 1)
+
+
+class TestStage7TrainingArtifacts:
+    @pytest.mark.asyncio
+    async def test_log_operation_appends_command_log(self, mock_db):
+        mock_session = MagicMock()
+        mock_session.lab_id = 7
+        mock_session.command_log = None
+        mock_db.get.return_value = mock_session
+
+        log = await TrainingService.log_operation(
+            mock_db,
+            session_id=1,
+            lab_id=7,
+            action="execute",
+            target_device="R1",
+            command="display version",
+            result="ok",
+            success=True,
+            meta={"step": 1},
+        )
+
+        assert log.action == "execute"
+        assert "display version" in mock_session.command_log
+
+    def test_build_training_hint(self):
+        class Lab:
+            id = 7
+            title = "接口恢复训练"
+            objectives = ["恢复链路", "记录步骤"]
+
+        class Session:
+            id = 11
+            status = "in_progress"
+
+        snapshot = {
+            "session": Session(),
+            "lab": Lab(),
+            "logs": [
+                {"command": "display version", "result": "ok", "success": True},
+                {"command": "shutdown", "result": "failed", "success": False},
+            ],
+            "faults": [],
+        }
+        hint = TrainingService.build_training_hint(snapshot)
+        assert hint["goal"] == "接口恢复训练"
+        assert hint["next_steps"]
+        assert hint["corrections"]
+
+    def test_build_recap_report(self):
+        class Fault:
+            id = 1
+            fault_type = FaultType.INTERFACE_SHUTDOWN
+            resolved_correctly = False
+            device_id = 3
+
+        class Lab:
+            id = 7
+            title = "接口恢复训练"
+            objectives = ["恢复链路"]
+
+        class Session:
+            id = 11
+            status = "completed"
+            score = 82.5
+            passed = True
+            command_log = json.dumps({"command": "display version"})
+
+        snapshot = {
+            "session": Session(),
+            "lab": Lab(),
+            "logs": [
+                {"command": "display version", "result": "ok", "success": True},
+                {"command": "shutdown", "result": "failed", "success": False},
+            ],
+            "faults": [Fault()],
+        }
+        report = TrainingService.build_recap_report(snapshot)
+        assert report["title"].startswith("接口恢复训练")
+        assert report["report_text"]
+        assert report["faults"][0]["fault_type"] == FaultType.INTERFACE_SHUTDOWN.value

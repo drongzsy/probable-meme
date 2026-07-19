@@ -2,6 +2,7 @@
 from datetime import datetime, timezone
 
 import pytest
+from sqlalchemy import update
 
 from core.security import create_access_token
 from modules.auth.models import AuditLog, User, UserRole
@@ -33,6 +34,7 @@ async def test_dashboard_summary_aggregates_operational_state(
 ):
     now = datetime.now(timezone.utc)
     async with test_session_factory() as db:
+        await db.execute(update(Topology).values(status="inactive"))
         user = User(
             username="dashboard-admin",
             hashed_password="not-used-by-dashboard-tests",

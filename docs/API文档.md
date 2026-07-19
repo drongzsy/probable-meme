@@ -95,6 +95,10 @@ WebSocket SSH连接。
 
 知识库问答。
 
+### GET /ai/knowledge/health
+
+知识库健康检查。
+
 ### POST /ai/stream
 
 流式响应。
@@ -111,21 +115,34 @@ WebSocket SSH连接。
 
 设置日志反馈。
 
+### POST /ai/report
+
+AI报告助手。
+
+### POST /ai/coach
+
+AI实训教练。
+
 ## 知识库
 
-### POST /knowledge/upload
+### POST /ai/knowledge/upload
 
 上传文档到知识库。
 
-### GET /knowledge/list
+**限制**:
+- 单文件最大 10MB
+- 单次最多 20 个文档
+- 支持 `pdf`、`txt`、`md`、`docx`、`csv`、`json`、`xlsx`、`xls`、`pptx`、`png`、`jpg`、`jpeg`
+
+### GET /ai/knowledge/documents
 
 列出知识库文档。
 
-### DELETE /knowledge/{id}
+### DELETE /ai/knowledge/documents/{doc_id}
 
 删除知识库文档。
 
-### POST /knowledge/search
+### POST /ai/knowledge/search
 
 语义检索知识库。
 
@@ -261,6 +278,14 @@ SSE实时监控流。
 
 完成实训会话。
 
+### GET /training/sessions/{id}/hint
+
+生成训练提示。
+
+### GET /training/sessions/{id}/report
+
+生成训练复盘报告。
+
 ### POST /training/sessions/{id}/inject
 
 注入故障。
@@ -346,6 +371,8 @@ SSE实时监控流。
 ### GET /system/audit-logs
 
 查询审计日志。
+
+创建、更新、删除系统配置都会写入审计日志。
 
 **查询参数**:
 - `page` (int): 页码，默认1

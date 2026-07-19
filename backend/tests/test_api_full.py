@@ -5,7 +5,12 @@ import json
 from unittest.mock import AsyncMock, MagicMock, patch
 from httpx import AsyncClient
 from starlette.testclient import TestClient
-from core.security import hash_password, create_access_token
+from starlette.websockets import WebSocketDisconnect
+from core.security import create_access_token
+
+
+ADMIN_PASSWORD_HASH = "$2b$12$L8lZdovA8eLRSN0WkKZ7lOaKp3RxaeQ/1TdHuGo3C4N3GgwSHfkeu"
+TEST_USER_PASSWORD_HASH = "$2b$12$3D7xXD/FzWluDz3Kzu/FluCx/PJKeN/rjtRH6.venzYUM5PHqoYam"
 
 
 async def _setup_admin_user(session_factory):
@@ -19,7 +24,7 @@ async def _setup_admin_user(session_factory):
         if not user:
             user = User(
                 username="admin",
-                hashed_password=hash_password("admin123"),
+                hashed_password=ADMIN_PASSWORD_HASH,
                 display_name="系统管理员",
                 role=UserRole.ADMIN,
             )
@@ -40,7 +45,7 @@ async def _setup_test_user(session_factory):
         if not user:
             user = User(
                 username="testuser",
-                hashed_password=hash_password("test123"),
+                hashed_password=TEST_USER_PASSWORD_HASH,
                 display_name="测试用户",
                 role=UserRole.USER,
             )
@@ -110,7 +115,7 @@ class TestAuth:
         """管理员创建用户"""
         token = await _setup_admin_user(test_session_factory)
         resp = await client.post("/api/v1/auth/users", json={
-            "username": "newuser", "password": "pass123", "display_name": "新用户"
+            "username": "newuser", "password": "Pass1234", "display_name": "新用户"
         }, headers=auth_header(token))
         assert resp.status_code == 200
         data = resp.json()
@@ -122,10 +127,10 @@ class TestAuth:
         """创建重复用户"""
         token = await _setup_admin_user(test_session_factory)
         await client.post("/api/v1/auth/users", json={
-            "username": "dupuser", "password": "pass123"
+            "username": "dupuser", "password": "Pass1234"
         }, headers=auth_header(token))
         resp = await client.post("/api/v1/auth/users", json={
-            "username": "dupuser", "password": "pass456"
+            "username": "dupuser", "password": "Pass4567"
         }, headers=auth_header(token))
         assert resp.status_code == 400
 
@@ -134,7 +139,7 @@ class TestAuth:
         """非管理员创建用户"""
         token = await _setup_test_user(test_session_factory)
         resp = await client.post("/api/v1/auth/users", json={
-            "username": "hacker", "password": "pass123"
+            "username": "hacker", "password": "Pass1234"
         }, headers=auth_header(token))
         assert resp.status_code == 403
 
@@ -143,7 +148,7 @@ class TestAuth:
         """修改密码"""
         token = await _setup_admin_user(test_session_factory)
         resp = await client.put("/api/v1/auth/password", json={
-            "old_password": "admin123", "new_password": "newpass456"
+            "old_password": "admin123", "new_password": "Newpass456"
         }, headers=auth_header(token))
         assert resp.status_code == 200
         assert resp.json()["message"] == "密码修改成功"
@@ -153,7 +158,7 @@ class TestAuth:
         """修改密码 - 旧密码错误"""
         token = await _setup_admin_user(test_session_factory)
         resp = await client.put("/api/v1/auth/password", json={
-            "old_password": "wrongold", "new_password": "newpass"
+            "old_password": "wrongold", "new_password": "Newpass456"
         }, headers=auth_header(token))
         assert resp.status_code == 400
 
@@ -1430,7 +1435,7 @@ class TestWebSSH:
         async with test_session_factory() as db:
             user = (await db.execute(select(User).where(User.username == "admin"))).scalar_one_or_none()
             if not user:
-                user = User(username="admin", hashed_password=hash_password("admin123"), role="admin")
+                user = User(username="admin", hashed_password=ADMIN_PASSWORD_HASH, role="admin")
                 db.add(user)
                 await db.flush()
             topo = Topology(name="锁测试拓扑", topology_type=TopologyType.LAB)
@@ -1450,22 +1455,22 @@ class TestWebSSH:
     def test_websocket_auth_failure_invalid_token(self, client, test_session_factory):
         """WebSocket连接 - 无效token认证失败"""
         from main import app
-        with TestClient(app) as ws_client:
-            with ws_client.websocket_connect("/api/v1/ws/ssh/1?token=invalid_token") as ws:
-                data = ws.receive_text()
-                msg = json.loads(data)
-                assert msg["type"] == "error"
-                assert "认证失败" in msg["message"]
+        with pytest.raises(WebSocketDisconnect) as exc_info:
+            with TestClient(app) as ws_client:
+                with ws_client.websocket_connect("/api/v1/ws/ssh/1?token=invalid_token"):
+                    pass
+        assert exc_info.value.code == 4001
+        assert "认证失败" in exc_info.value.reason
 
     def test_websocket_auth_failure_no_token(self, client, test_session_factory):
         """WebSocket连接 - 无token认证失败"""
         from main import app
-        with TestClient(app) as ws_client:
-            with ws_client.websocket_connect("/api/v1/ws/ssh/1") as ws:
-                data = ws.receive_text()
-                msg = json.loads(data)
-                assert msg["type"] == "error"
-                assert "认证失败" in msg["message"]
+        with pytest.raises(WebSocketDisconnect) as exc_info:
+            with TestClient(app) as ws_client:
+                with ws_client.websocket_connect("/api/v1/ws/ssh/1"):
+                    pass
+        assert exc_info.value.code == 4001
+        assert "缺少认证token" in exc_info.value.reason
 
     def test_websocket_device_not_found(self, client, test_session_factory):
         """WebSocket连接 - 设备不存在"""

@@ -5,19 +5,107 @@ import platform
 import sys
 import asyncio
 from datetime import datetime, timezone
+from typing import Any
 from sqlalchemy import select, func, text
 from sqlalchemy.ext.asyncio import AsyncSession
 from core.config import get_settings
 from core.health import _app_start_time, get_health_status
 from core.logger import get_logger
+from core.llm_provider import create_llm_provider
 from modules.system.models import SystemConfig, BackgroundTask, TaskStatus
 from modules.auth.models import User, AuditLog
 from modules.device.models import Device
 
 logger = get_logger("system")
 
+LLM_CONFIG_KEYS = {
+    "llm.provider": "llm_provider",
+    "llm.base_url": "llm_base_url",
+    "llm.model": "llm_model",
+    "llm.api_key": "llm_api_key",
+    "llm.max_tokens": "llm_max_tokens",
+    "llm.temperature": "llm_temperature",
+}
+SECRET_CONFIG_KEYS = {
+    "llm.api_key",
+    "llm_api_key",
+    "jwt_secret_key",
+    "fernet_key",
+    "db_password",
+    "minio_secret_key",
+    "rag_password",
+    "rag_jwt_token",
+    "device_default_password",
+    "device_default_enable",
+}
+SECRET_VALUE_PLACEHOLDER = "******"
+
 
 class SystemService:
+
+    @staticmethod
+    def _is_secret_key(config_key: str) -> bool:
+        lowered = config_key.lower().strip()
+        if lowered in SECRET_CONFIG_KEYS:
+            return True
+        if lowered.endswith((".password", "_password", ".secret", "_secret", ".token", "_token")):
+            return True
+        if lowered.endswith(".api_key") or lowered.endswith("_api_key"):
+            return True
+        return False
+
+    @staticmethod
+    def serialize_config(config: SystemConfig) -> dict[str, Any]:
+        is_secret = SystemService._is_secret_key(config.config_key)
+        return {
+            "id": config.id,
+            "config_key": config.config_key,
+            "config_value": SECRET_VALUE_PLACEHOLDER if is_secret and config.config_value is not None else config.config_value,
+            "description": config.description,
+            "updated_by": config.updated_by,
+            "created_at": config.created_at,
+            "updated_at": config.updated_at,
+            "is_secret": is_secret,
+        }
+
+    @staticmethod
+    def serialize_configs(configs: list[SystemConfig]) -> list[dict[str, Any]]:
+        return [SystemService.serialize_config(config) for config in configs]
+
+    @staticmethod
+    def _parse_runtime_value(key: str, value: str | None, fallback: Any) -> Any:
+        if value is None or value == "":
+            return fallback
+        if key == "llm.max_tokens":
+            try:
+                return int(value.strip())
+            except ValueError:
+                return fallback
+        if key == "llm.temperature":
+            try:
+                return float(value.strip())
+            except ValueError:
+                return fallback
+        return value.strip()
+
+    @staticmethod
+    async def get_llm_runtime_config(db: AsyncSession) -> dict[str, Any]:
+        settings = get_settings()
+        result = await db.execute(select(SystemConfig).where(SystemConfig.config_key.in_(LLM_CONFIG_KEYS.keys())))
+        runtime_configs = {item.config_key: item.config_value for item in result.scalars().all()}
+        runtime: dict[str, Any] = {}
+        for config_key, setting_key in LLM_CONFIG_KEYS.items():
+            runtime[setting_key] = SystemService._parse_runtime_value(
+                config_key,
+                runtime_configs.get(config_key),
+                getattr(settings, setting_key),
+            )
+        return runtime
+
+    @staticmethod
+    async def build_llm_provider(db: AsyncSession):
+        runtime_config = await SystemService.get_llm_runtime_config(db)
+        return create_llm_provider(runtime_config)
 
     @staticmethod
     async def get_system_info(db: AsyncSession) -> dict:
@@ -33,9 +121,13 @@ class SystemService:
 
         # LLM状态
         llm_status = "unavailable"
+        runtime_llm_config = {
+            "llm_provider": settings.llm_provider,
+            "llm_model": settings.llm_model,
+        }
         try:
-            from core.llm_provider import create_llm_provider
-            provider = create_llm_provider()
+            runtime_llm_config = await SystemService.get_llm_runtime_config(db)
+            provider = create_llm_provider(runtime_llm_config)
             is_healthy = await provider.health_check()
             llm_status = "healthy" if is_healthy else "unavailable"
         except Exception:
@@ -55,8 +147,8 @@ class SystemService:
             "platform": platform.platform(),
             "database_status": db_status,
             "llm_status": llm_status,
-            "llm_provider": settings.llm_provider,
-            "llm_model": settings.llm_model,
+            "llm_provider": runtime_llm_config["llm_provider"],
+            "llm_model": runtime_llm_config["llm_model"],
             "device_count": device_count,
             "user_count": user_count,
             "uptime_seconds": round(time.monotonic() - _app_start_time, 1),
@@ -81,7 +173,8 @@ class SystemService:
         config = result.scalar_one_or_none()
         now = datetime.now(timezone.utc)
         if config:
-            config.config_value = value
+            if value is not None:
+                config.config_value = value
             if description is not None:
                 config.description = description
             config.updated_by = username
@@ -89,7 +182,7 @@ class SystemService:
         else:
             config = SystemConfig(config_key=key, config_value=value, description=description, updated_by=username, created_at=now, updated_at=now)
             db.add(config)
-        await db.commit()
+        await db.flush()
         await db.refresh(config)
         return config
 
@@ -102,6 +195,16 @@ class SystemService:
         await db.delete(config)
         await db.commit()
         return True
+
+    @staticmethod
+    def build_config_audit_detail(config_key: str, description: str | None = None) -> dict[str, Any]:
+        detail = {
+            "config_key": config_key,
+            "is_secret": SystemService._is_secret_key(config_key),
+        }
+        if description:
+            detail["description"] = description[:256]
+        return detail
 
     @staticmethod
     async def get_audit_logs(db: AsyncSession, page: int = 1, page_size: int = 20, module: str | None = None, user_id: int | None = None) -> dict:

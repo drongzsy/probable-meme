@@ -87,6 +87,18 @@ class Settings(BaseSettings):
     rag_jwt_token: str = ""
     rag_default_kb_id: str = "1"
 
+    # KnowledgeProvider / AnythingLLM
+    knowledge_provider: str = "anythingllm"
+    knowledge_base_url: str = "http://localhost:3001"
+    knowledge_api_key: str = ""
+    knowledge_workspace_slug: str = "ip-ops-kb"
+    knowledge_workspace_id: str = "1"
+    knowledge_top_k: int = 4
+    knowledge_similarity_threshold: float = 0.25
+    knowledge_max_upload_mb: int = 10
+    knowledge_max_upload_files: int = 20
+    knowledge_request_timeout: int = 60
+
     # 4D 受控下发
     deploy_simulate_only: bool = True
 

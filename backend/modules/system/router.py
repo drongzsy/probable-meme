@@ -4,6 +4,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from core.database import get_async_session
 from core.dependencies import require_role, get_current_user
 from core.config import get_settings
+from modules.auth.models import AuditLog
 from modules.system.schemas import (
     SystemConfigCreate, SystemConfigUpdate, SystemConfigResponse,
     AuditLogResponse, AuditLogListResponse,
@@ -23,7 +24,8 @@ async def get_system_info(db: AsyncSession = Depends(get_async_session), current
 
 @router.get("/config", response_model=list[SystemConfigResponse])
 async def list_config(db: AsyncSession = Depends(get_async_session), current_user: dict = Depends(require_role("admin"))):
-    return await SystemService.list_configs(db)
+    configs = await SystemService.list_configs(db)
+    return SystemService.serialize_configs(configs)
 
 
 @router.get("/config/{key}", response_model=SystemConfigResponse)
@@ -31,7 +33,7 @@ async def get_config(key: str, db: AsyncSession = Depends(get_async_session), cu
     config = await SystemService.get_config(db, key)
     if not config:
         raise HTTPException(status_code=404, detail="配置项不存在")
-    return config
+    return SystemService.serialize_config(config)
 
 
 @router.post("/config", response_model=SystemConfigResponse)
@@ -39,7 +41,20 @@ async def create_config(data: SystemConfigCreate, db: AsyncSession = Depends(get
     existing = await SystemService.get_config(db, data.config_key)
     if existing:
         raise HTTPException(status_code=409, detail="配置项已存在")
-    return await SystemService.set_config(db, data.config_key, data.config_value, data.description, current_user["username"])
+    config = await SystemService.set_config(db, data.config_key, data.config_value, data.description, current_user["username"])
+    detail = SystemService.build_config_audit_detail(data.config_key, data.description)
+    db.add(AuditLog(
+        user_id=current_user["user_id"],
+        username=current_user["username"],
+        module="system",
+        action="create_config",
+        resource_type="system_config",
+        resource_id=data.config_key,
+        detail=str(detail),
+        result="success",
+    ))
+    await db.commit()
+    return SystemService.serialize_config(config)
 
 
 @router.put("/config/{key}", response_model=SystemConfigResponse)
@@ -47,7 +62,20 @@ async def update_config(key: str, data: SystemConfigUpdate, db: AsyncSession = D
     config = await SystemService.get_config(db, key)
     if not config:
         raise HTTPException(status_code=404, detail="配置项不存在")
-    return await SystemService.set_config(db, key, data.config_value, data.description, current_user["username"])
+    config = await SystemService.set_config(db, key, data.config_value, data.description, current_user["username"])
+    detail = SystemService.build_config_audit_detail(key, data.description)
+    db.add(AuditLog(
+        user_id=current_user["user_id"],
+        username=current_user["username"],
+        module="system",
+        action="update_config",
+        resource_type="system_config",
+        resource_id=key,
+        detail=str(detail),
+        result="success",
+    ))
+    await db.commit()
+    return SystemService.serialize_config(config)
 
 
 @router.delete("/config/{key}")
@@ -55,6 +83,17 @@ async def delete_config(key: str, db: AsyncSession = Depends(get_async_session),
     deleted = await SystemService.delete_config(db, key)
     if not deleted:
         raise HTTPException(status_code=404, detail="配置项不存在")
+    db.add(AuditLog(
+        user_id=current_user["user_id"],
+        username=current_user["username"],
+        module="system",
+        action="delete_config",
+        resource_type="system_config",
+        resource_id=key,
+        detail=str(SystemService.build_config_audit_detail(key)),
+        result="success",
+    ))
+    await db.commit()
     return {"message": "删除成功"}
 
 

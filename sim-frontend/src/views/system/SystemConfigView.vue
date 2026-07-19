@@ -9,8 +9,19 @@
       </template>
       <el-table :data="configs" v-loading="loading" stripe>
         <el-table-column prop="config_key" label="配置键" width="200" />
-        <el-table-column prop="config_value" label="配置值" show-overflow-tooltip />
+        <el-table-column label="配置值" show-overflow-tooltip>
+          <template #default="{ row }">
+            <span v-if="row.is_secret && row.config_value">{{ row.config_value }}</span>
+            <span v-else>{{ row.config_value }}</span>
+          </template>
+        </el-table-column>
         <el-table-column prop="description" label="描述" show-overflow-tooltip />
+        <el-table-column label="密钥" width="90">
+          <template #default="{ row }">
+            <el-tag v-if="row.is_secret" type="warning">Secret</el-tag>
+            <span v-else>普通</span>
+          </template>
+        </el-table-column>
         <el-table-column prop="updated_by" label="更新者" width="100" />
         <el-table-column prop="updated_at" label="更新时间" width="180">
           <template #default="{ row }">{{ formatTime(row.updated_at) }}</template>
@@ -34,10 +45,18 @@
           <el-input v-model="form.config_key" :disabled="!!editingKey" placeholder="例如: app.maintenance_mode" />
         </el-form-item>
         <el-form-item label="配置值">
-          <el-input v-model="form.config_value" type="textarea" :rows="3" placeholder="配置值" />
+          <el-input
+            v-model="form.config_value"
+            type="textarea"
+            :rows="3"
+            :placeholder="editingIsSecret ? '密钥已脱敏，留空表示保留当前值' : '配置值'"
+          />
         </el-form-item>
         <el-form-item label="描述">
           <el-input v-model="form.description" placeholder="配置说明" />
+        </el-form-item>
+        <el-form-item v-if="editingIsSecret" label="提示">
+          <span class="secret-tip">当前项被识别为密钥类配置，值不会在页面上明文显示。</span>
         </el-form-item>
       </el-form>
       <template #footer>
@@ -60,12 +79,14 @@ interface ConfigItem {
   description: string | null
   updated_by: string | null
   updated_at: string
+  is_secret?: boolean
 }
 
 const configs = ref<ConfigItem[]>([])
 const loading = ref(false)
 const dialogVisible = ref(false)
 const editingKey = ref<string | null>(null)
+const editingIsSecret = ref(false)
 const form = ref({ config_key: '', config_value: '', description: '' })
 
 const formatTime = (iso: string) => iso ? new Date(iso).toLocaleString('zh-CN') : ''
@@ -83,20 +104,25 @@ const loadConfigs = async () => {
 
 const showAddDialog = () => {
   editingKey.value = null
+  editingIsSecret.value = false
   form.value = { config_key: '', config_value: '', description: '' }
   dialogVisible.value = true
 }
 
 const editConfig = (row: ConfigItem) => {
   editingKey.value = row.config_key
-  form.value = { config_key: row.config_key, config_value: row.config_value || '', description: row.description || '' }
+  editingIsSecret.value = !!row.is_secret
+  form.value = { config_key: row.config_key, config_value: row.is_secret ? '' : (row.config_value || ''), description: row.description || '' }
   dialogVisible.value = true
 }
 
 const saveConfig = async () => {
   try {
     if (editingKey.value) {
-      await updateSystemConfig(editingKey.value, { config_value: form.value.config_value, description: form.value.description })
+      await updateSystemConfig(editingKey.value, {
+        config_value: editingIsSecret.value && !form.value.config_value.trim() ? undefined : form.value.config_value,
+        description: form.value.description,
+      })
     } else {
       await createSystemConfig(form.value)
     }
@@ -123,4 +149,5 @@ onMounted(loadConfigs)
 
 <style scoped>
 .card-header { display: flex; justify-content: space-between; align-items: center; }
+.secret-tip { color: #b45309; }
 </style>

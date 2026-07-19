@@ -65,12 +65,25 @@ async def client(test_engine, test_session_factory, monkeypatch):
     from core.config import get_settings
     get_settings.cache_clear()
 
+    async def fake_init_db():
+        db_module._engine = test_engine
+        db_module._session_factory = test_session_factory
+        return test_engine, test_session_factory
+
+    async def fake_close_db():
+        # The session-scoped in-memory engine is disposed by test_engine.
+        return None
+
     # 覆盖数据库依赖
     async def override_get_db():
         async with test_session_factory() as session:
             yield session
 
     from main import app
+    monkeypatch.setattr("main.init_db", fake_init_db)
+    monkeypatch.setattr("main.close_db", fake_close_db)
+    monkeypatch.setattr("main.start_monitor_scheduler", lambda: None)
+    monkeypatch.setattr("main.shutdown_monitor_scheduler", lambda: None)
     app.dependency_overrides[get_async_session] = override_get_db
 
     transport = ASGITransport(app=app)

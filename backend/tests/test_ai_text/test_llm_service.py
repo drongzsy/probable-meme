@@ -134,6 +134,52 @@ class TestLLMServiceGenerateAndValidate:
         assert result["all_passed"] is False
 
 
+class TestLLMServiceStructuredAI:
+    @pytest.mark.asyncio
+    @patch("modules.ai_text.llm_service.create_llm_provider")
+    async def test_generate_report(self, mock_factory, mock_db):
+        provider = _make_mock_provider(json.dumps({
+            "title": "巡检报告",
+            "summary": "总体正常",
+            "key_findings": ["无告警"],
+            "root_causes": ["无"],
+            "impact_analysis": ["无影响"],
+            "recommendations": ["保持观察"],
+            "report_text": "完整报告",
+        }))
+        mock_factory.return_value = provider
+
+        from modules.ai_text.llm_service import LLMService
+        service = LLMService(db=mock_db, user_id=1)
+        result = await service.generate_report("巡检报告", "日志内容")
+
+        assert result["title"] == "巡检报告"
+        assert result["report_text"] == "完整报告"
+        assert result["key_findings"] == ["无告警"]
+
+    @pytest.mark.asyncio
+    @patch("modules.ai_text.llm_service.create_llm_provider")
+    async def test_coach_training(self, mock_factory, mock_db):
+        provider = _make_mock_provider(json.dumps({
+            "goal": "完成接口配置",
+            "summary": "先进入接口视图",
+            "next_steps": ["进入接口视图", "配置IP地址"],
+            "corrections": ["命令必须在接口视图下执行"],
+            "explanations": ["接口地址属于三层接口配置"],
+            "risk_notes": ["避免误在系统视图下执行"],
+            "coach_text": "完整教练建议",
+        }))
+        mock_factory.return_value = provider
+
+        from modules.ai_text.llm_service import LLMService
+        service = LLMService(db=mock_db, user_id=1)
+        result = await service.coach_training("完成接口配置", "当前在系统视图", "display current-configuration")
+
+        assert result["goal"] == "完成接口配置"
+        assert result["coach_text"] == "完整教练建议"
+        assert result["next_steps"] == ["进入接口视图", "配置IP地址"]
+
+
 class TestLLMServiceLogs:
     """测试日志查询和反馈"""
 
@@ -253,6 +299,7 @@ class TestModuleImports:
         from modules.ai_text.schemas import (
             CLIRequest, CLIResponse, ReviewRequest, ReviewResponse,
             GenerateValidateRequest, GenerateValidateResponse,
+            ReportRequest, ReportResponse, CoachRequest, CoachResponse,
             FeedbackRequest, AILogResponse, AILogListResponse,
         )
         assert GenerateValidateRequest is not None

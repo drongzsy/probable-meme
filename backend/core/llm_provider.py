@@ -1,7 +1,7 @@
 """LLM Provider抽象层"""
 import json
 from abc import ABC, abstractmethod
-from typing import AsyncIterator, Optional
+from typing import Any, AsyncIterator, Optional
 
 import httpx
 
@@ -274,12 +274,34 @@ class FallbackProvider(LLMProvider):
         return await self.primary.health_check()
 
 
-def create_llm_provider() -> LLMProvider:
+def _normalize_provider_name(provider_name: str) -> str:
+    return provider_name.strip().lower().replace("-", "_")
+
+
+def _resolve_override(overrides: dict[str, Any] | None, key: str, default: Any) -> Any:
+    if not overrides:
+        return default
+    value = overrides.get(key, default)
+    if value is None:
+        return default
+    if isinstance(value, str) and value.strip() == "":
+        return default
+    return value
+
+
+def create_llm_provider(overrides: Optional[dict[str, Any]] = None) -> LLMProvider:
     settings = get_settings()
-    if settings.llm_provider == "ollama":
-        primary = OllamaProvider()
-    elif settings.llm_provider == "openai_compatible":
-        primary = OpenAICompatibleProvider()
+    provider_name = _normalize_provider_name(
+        str(_resolve_override(overrides, "llm_provider", settings.llm_provider))
+    )
+    base_url = _resolve_override(overrides, "llm_base_url", settings.llm_base_url)
+    model = _resolve_override(overrides, "llm_model", settings.llm_model)
+    api_key = _resolve_override(overrides, "llm_api_key", settings.llm_api_key)
+
+    if provider_name in {"ollama", "local", "internal"}:
+        primary = OllamaProvider(base_url=base_url, model=model)
+    elif provider_name in {"openai_compatible", "openai"}:
+        primary = OpenAICompatibleProvider(base_url=base_url, model=model, api_key=api_key)
     else:
-        raise ValueError(f"不支持的LLM Provider: {settings.llm_provider}")
+        raise ValueError(f"不支持的LLM Provider: {provider_name}")
     return FallbackProvider(primary)
