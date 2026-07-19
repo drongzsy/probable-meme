@@ -38,8 +38,9 @@
 
 ## 验证结果
 
-- 后端全套件：`384 passed, 49 warnings in 83.51s`。
-- 全量 API 子集：`89 passed, 43 warnings in 55.14s`。
+- 后端全套件：`385 passed, 49 warnings in 55.64s`。
+- 全量 API 子集：`89 passed, 43 warnings in 42.87s`。
+- 阶段 8 安全配置、KnowledgeProvider 与训练定向回归：`47 passed`。
 - 训练与迁移：`52 passed`。
 - AnythingLLM 向量检索：HTTP 200，`58.025s`，4 个来源。
 - AnythingLLM 聊天：HTTP 500，已验证降级。
@@ -48,9 +49,10 @@
 - eNSP 监控采集：任务 1 success，20 成功、1 超时跳过。
 - WebSSH：10/10 connected，最大 `5361.06ms`。
 - 训练：Lab 1 / Session 1 完成，提示与复盘返回 200。
-- 前端构建：1776 modules，`built in 2m 49s`。
+- 前端类型检查与构建：1776 modules，`built in 2m 29s`。
 - Python compileall、`git diff --check`：通过。
-- 敏感信息扫描：失败，命中已跟踪根 `.env`。
+- 敏感信息扫描：当前文件与当前分支历史精确值命中均为 0；2 条通用规则命中
+  已核实为动态数据库 URL 和测试夹具。
 
 ## 未解决项
 
@@ -63,18 +65,21 @@
 ## 安全整改进展
 
 - Git 中被跟踪的工作树 `.env` 经核查为占位值，但违反 P0 的 `.env` 禁止提交规则；
-  已准备停止跟踪并移除当前分支历史中的该提交。
+  已停止跟踪，当前分支可达历史中不再存在根 `.env`。
 - 实际运行 `.env` 从 DrvFS 迁移到 WSL 私有目录，权限 `0600`，项目根目录通过
   被忽略的软链接兼容现有启动方式。
 - 最终 `KNOWLEDGE_PROVIDER=anythingllm`；RAGWebUI 实现保留但不作为 V6.0 默认。
 - AnythingLLM Developer API Key 已执行先创建、验证、再撤销，2 个旧 Key 已失效。
 - MySQL root/业务账户、MinIO root 凭据和 JWT secret 已轮换；新凭据验证通过，
   旧 MySQL 业务凭据和旧 MinIO 凭据验证失效，数据卷未删除。
+- 已停用 RAGWebUI 的本地密码已轮换；当前分支 78 个提交完成历史净化，
+  自动生成的 `refs/original` 已删除，旧运行值历史复扫命中为 0。
 - eNSP S-3 canary 曾完整通过；批量阶段 C-1 保存超时触发回滚，S-1 回滚失败。
+- 本地安全检查点：`b70442e`；因 S-1 未恢复，不作为最终阶段 8 收口提交。
 
 ## 下一步
 
 - 先通过 eNSP 控制台把 S-1 恢复到受控凭据。
 - 恢复后重新执行 21/21 只读认证；是否继续全量设备轮换需使用持久化恢复凭据方案，
   不再使用进程内一次性随机值。
-- 完成 Git 历史清理、敏感信息扫描和回归验证；全部通过后才能创建最终收口提交。
+- S-1 恢复且 21/21 只读认证通过后，才能创建最终收口提交。

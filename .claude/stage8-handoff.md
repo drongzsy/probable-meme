@@ -6,8 +6,8 @@
 30 并发只读 API 和 10 并发 WebSSH 均已完成。运行态发现并修复了阶段 4/5
 数据库迁移缺口和训练时间时区缺陷。
 
-安全整改已完成 Provider 统一、运行配置私有化和本地服务凭据轮换。Git 中被跟踪的
-工作树 `.env` 实际为占位配置，但仍违反 P0，需从当前分支历史移除。
+安全整改已完成 Provider 统一、运行配置私有化、本地服务凭据轮换、根 `.env`
+停止跟踪和当前分支历史净化。
 
 当前硬阻塞是 eNSP 设备 S-1 在密码批量轮换回滚后不接受原默认密码，且本地没有
 可用控制台入口或管理页登录凭据。S-1 控制台恢复前，不允许最终收口或进入 V6.1。
@@ -41,15 +41,16 @@
 
 ## 验证结果
 
-- 后端全套件：`384 passed, 49 warnings in 83.51s`。
-- 全量 API 子集：`89 passed, 43 warnings in 55.14s`。
+- 后端全套件：`385 passed, 49 warnings in 55.64s`。
+- 全量 API 子集：`89 passed, 43 warnings in 42.87s`。
+- 安全配置、KnowledgeProvider 与训练定向回归：`47 passed`。
 - 训练与迁移：`52 passed`。
 - KnowledgeProvider：`8 passed`。
 - VRP 与监控定向回归：`38 passed`。
 - 系统权限与 AI：`55 passed`。
-- 前端构建：`1776 modules transformed`，`built in 2m 49s`。
+- 前端类型检查与构建：`1776 modules transformed`，`built in 2m 29s`。
 - Python compileall、`git diff --check`：通过。
-- 敏感信息扫描：失败，仅命中已跟踪根 `.env` 中的非占位敏感配置。
+- 敏感信息扫描：当前文件与当前分支历史精确值命中为 0；通用规则无未审查命中。
 
 ## 已知风险
 
@@ -61,18 +62,20 @@
 
 ## 安全整改记录
 
-- 工作树被跟踪 `.env`：内容为占位值，但按 P0 仍必须停止跟踪并清理历史。
+- 工作树被跟踪 `.env`：内容为占位值；现已停止跟踪，当前分支可达历史为 0。
 - 实际运行环境文件：迁移到 WSL 私有目录，权限 `0600`。
 - Provider：统一为 AnythingLLM；RAGWebUI 仅保留可选实现/profile。
 - AnythingLLM API Key：新 Key 验证通过，2 个旧 Key 已撤销。
 - MySQL：root/业务账户已轮换，新凭据访问 21 条设备记录成功，旧业务凭据失效。
 - MinIO：root 凭据已轮换，新凭据认证成功，旧凭据失效，数据卷未删除。
 - JWT：已轮换。
+- 已停用 RAGWebUI 的本地密码：已轮换。
+- Git 历史：当前分支 78 个提交已净化，`refs/original` 已删除，复扫通过。
+- 本地安全检查点：`b70442e`，不是最终阶段 8 收口提交。
 - eNSP：S-3 canary 成功；批量阶段触发回滚，20 台恢复原凭据，S-1 需控制台恢复。
 
 ## 交接动作
 
 - 通过 eNSP 控制台恢复 S-1，并验证 21/21 只读 SSH。
-- 完成当前分支 `.env` 历史清理和敏感信息扫描。
-- 重跑最终静态检查、后端回归、KnowledgeProvider 联调和前端构建。
+- Git 历史清理、敏感信息扫描、后端回归、KnowledgeProvider 联调和前端构建已完成。
 - 仅在 S-1 恢复且全部检查通过后创建最终阶段 8 收口提交，绝不 push。

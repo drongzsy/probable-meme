@@ -27,7 +27,9 @@
 6. 实际运行 `.env` 迁移到 WSL 私有目录并落实 `0600` 权限。
 7. AnythingLLM API Key 完成无中断轮换，2 个旧 Key 已撤销。
 8. MySQL root/业务账户、MinIO root 凭据和 JWT secret 已轮换。
-9. Git 中 `.env` 核查为占位配置；仍按 P0 执行停止跟踪和历史清理。
+9. Git 中 `.env` 核查为占位配置；已停止跟踪并完成当前分支历史清理。
+10. 当前分支历史中的旧设备默认值和 RAGWebUI 密码已净化，历史复扫命中为 0；
+    RAGWebUI 本地密码已轮换。
 
 ## 暂缓处理
 
@@ -37,8 +39,9 @@
 
 ## 无问题确认
 
-- 后端全套件：384 passed。
+- 后端全套件：385 passed。
 - 全量 API 子集：89 passed。
+- 安全配置、KnowledgeProvider 与训练定向回归：47 passed。
 - 训练与迁移：52 passed。
 - KnowledgeProvider：8 passed。
 - VRP 与监控：38 passed。
@@ -47,6 +50,7 @@
 - 30 并发设备 API：30/30 HTTP 200。
 - 10 并发 WebSSH：10/10 connected。
 - Python compileall、前端构建和 `git diff --check` 通过。
+- 当前文件和当前分支历史敏感值扫描通过；根 `.env` 未跟踪且无可达历史。
 - 未执行真实 eNSP 配置写入、回滚、远端操作、push 或 V6.1 开发。
 
 ## 是否允许进入下一阶段
