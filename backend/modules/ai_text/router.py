@@ -11,7 +11,7 @@ from modules.knowledge.service import KnowledgeService
 from modules.system.service import SystemService
 from modules.ai_text.schemas import (
     CLIRequest, CLIResponse, ReviewRequest, ReviewResponse, AskRequest,
-    GenerateValidateRequest, GenerateValidateResponse,
+    GenerateValidateRequest, GenerateValidateResponse, ConfigPlanRequest, ConfigPlanResponse,
     ReportRequest, ReportResponse, CoachRequest, CoachResponse,
     FeedbackRequest, AILogResponse, AILogListResponse,
 )
@@ -75,6 +75,12 @@ async def generate_and_validate(
     except Exception as e:
         logger.error("generate_and_validate_failed", error=str(e), exc_info=True)
         raise HTTPException(status_code=500, detail="配置生成失败，请稍后重试")
+
+
+@router.post("/config-plans", response_model=ConfigPlanResponse)
+async def generate_config_plan(data: ConfigPlanRequest, db: AsyncSession = Depends(get_async_session), current_user: dict = Depends(get_current_user)):
+    service = await _get_service(db, current_user)
+    return await service.generate_config_plan(data.natural_language, [item.model_dump() for item in data.devices])
 
 
 @router.post("/review-config", response_model=ReviewResponse)

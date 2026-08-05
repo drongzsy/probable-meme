@@ -122,8 +122,8 @@ class RAGWebUIProvider(KnowledgeProvider):
 
     async def list_documents(self, workspace_id: str | None = None) -> list[dict[str, Any]]:
         kb_id = workspace_id or self.workspace_id
-        data = await self._request("GET", f"/api/knowledge-base/{kb_id}/documents")
-        items = data.get("items", []) if isinstance(data, dict) else data if isinstance(data, list) else []
+        data = await self._request("GET", f"/api/knowledge-base/{kb_id}")
+        items = data.get("documents", []) if isinstance(data, dict) else []
         return [{"id": str(d.get("id", "")), "filename": d.get("filename", d.get("name", "")), **d} for d in items]
 
     async def upload_document(

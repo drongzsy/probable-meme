@@ -168,6 +168,44 @@ class LLMService:
             pass
         return fallback
 
+    @staticmethod
+    def _resolve_plan_device_id(item: dict[str, Any], known_ids: set[int], device_names: dict[str, int]) -> Optional[int]:
+        value = item.get("device_id")
+        try:
+            if int(value) in known_ids:
+                return int(value)
+        except (TypeError, ValueError):
+            pass
+        for key in ("device", "device_name", "hostname", "name"):
+            value = item.get(key)
+            if isinstance(value, str):
+                device_id = device_names.get(re.sub(r"[\W_]+", "", value).casefold())
+                if device_id is not None:
+                    return device_id
+        return None
+
+    @staticmethod
+    def _extract_markdown_plan(response: str, device_names: dict[str, int]) -> list[dict[str, Any]]:
+        items: list[dict[str, Any]] = []
+        device_id: Optional[int] = None
+        commands: list[str] = []
+
+        def flush() -> None:
+            if device_id is not None and any(line.strip() for line in commands):
+                items.append({"device_id": device_id, "config_content": "\n".join(commands).strip()})
+
+        for line in response.splitlines():
+            heading = re.match(r"^\s*(?:#{1,6}\s+|设备\s*[:：]\s*)(.+?)\s*$", line)
+            name = re.sub(r"\s*(?:配置|脚本)\s*$", "", heading.group(1)).strip() if heading else ""
+            matched_id = device_names.get(re.sub(r"[\W_]+", "", name).casefold()) if name else None
+            if matched_id is not None:
+                flush()
+                device_id, commands = matched_id, []
+            elif device_id is not None and not line.strip().startswith("```"):
+                commands.append(line)
+        flush()
+        return items
+
     def _build_default_report(self, title: str, source_text: str, context: Optional[str] = None) -> dict[str, Any]:
         preview = [line.strip() for line in source_text.splitlines() if line.strip()][:5]
         summary = context or "已根据输入生成报告草稿。"
@@ -223,6 +261,14 @@ class LLMService:
             try:
                 cleaned = strip_markdown_json(response)
                 result = json.loads(cleaned)
+                if isinstance(result, list):
+                    result = {
+                        "commands": result,
+                        "explanation": "命令已生成",
+                        "warnings": [],
+                    }
+                elif not isinstance(result, dict):
+                    raise ValueError("LLM JSON响应必须是对象或命令数组")
                 raw_commands = result.get("commands", [])
                 safe_commands, warnings = self._filter_dangerous_commands(
                     raw_commands
@@ -234,10 +280,13 @@ class LLMService:
                 # 确保explanation字段存在
                 result.setdefault("explanation", "命令已生成")
                 break
-            except json.JSONDecodeError:
+            except (json.JSONDecodeError, ValueError):
                 if attempt == 0:
                     # 重试：用更简单的prompt
-                    retry_prompt = f"将以下需求转为VRP CLI命令，只返回JSON数组格式的commands:\n{natural_language}"
+                    retry_prompt = f"""将以下需求转为VRP CLI命令，只返回JSON对象：
+{{"commands": ["命令1"], "explanation": "简要说明", "warnings": []}}
+
+需求: {natural_language}"""
                     response = await self.provider.generate(retry_prompt, system="你只返回JSON，不返回其他内容。")
                 else:
                     result = {
@@ -393,6 +442,42 @@ class LLMService:
             json.dumps(result, ensure_ascii=False),
             start,
         )
+        return result
+
+    async def generate_config_plan(self, natural_language: str, devices: list[dict]) -> dict:
+        """生成仅供人工审阅的多设备分脚本草稿。"""
+        prompt = f"""根据以下仿真运维需求，为每台设备生成独立华为VRP配置脚本。只输出JSON。
+需求: {natural_language}
+设备: {json.dumps(devices, ensure_ascii=False)}
+格式: {{"assumptions":["..."],"warnings":["..."],"order":[设备ID],"items":[{{"device_id":1,"config_content":"命令\\n命令"}}]}}
+每个items.device_id必须来自设备列表；不能执行或连接设备。"""
+        start = time.time()
+        response = await self.provider.generate(prompt, system=self.SYSTEM_PROMPT)
+        fallback = {"assumptions": [], "warnings": ["LLM输出格式异常，请重试。"], "order": [], "items": []}
+        result = (
+            {"assumptions": [], "warnings": ["AI服务连接失败，请稍后重试。"], "order": [], "items": []}
+            if response == "当前AI服务不可用，请稍后重试。"
+            else self._safe_load_json(response, fallback)
+        )
+        known_ids = {int(device["device_id"]) for device in devices}
+        device_names = {
+            re.sub(r"[\W_]+", "", str(device.get("hostname", ""))).casefold(): int(device["device_id"])
+            for device in devices if device.get("hostname")
+        }
+        items = [
+            {"device_id": device_id, "config_content": str(item["config_content"]).strip()}
+            for item in result.get("items", [])
+            if isinstance(item, dict)
+            and (device_id := self._resolve_plan_device_id(item, known_ids, device_names)) is not None
+            and str(item.get("config_content", "")).strip()
+        ]
+        if not items:
+            items = self._extract_markdown_plan(response, device_names)
+        if not items and result.get("warnings") != ["AI服务连接失败，请稍后重试。"]:
+            result = fallback
+        else:
+            result = {"assumptions": self._ensure_list(result.get("assumptions")), "warnings": self._ensure_list(result.get("warnings")), "order": [device_id for device_id in result.get("order", []) if device_id in known_ids], "items": items}
+        await self._log_request("generate_config_plan", natural_language[:500], json.dumps(result, ensure_ascii=False), start)
         return result
 
     async def coach_training(

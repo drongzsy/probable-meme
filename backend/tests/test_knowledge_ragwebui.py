@@ -102,7 +102,7 @@ class TestRAGWebUIProvider:
     @pytest.mark.asyncio
     async def test_list_documents(self, provider):
         mock_resp = MagicMock()
-        mock_resp.json.return_value = {"items": [{"id": "1", "filename": "test.md"}]}
+        mock_resp.json.return_value = {"documents": [{"id": "1", "filename": "test.md"}]}
         mock_resp.raise_for_status = MagicMock()
         mock_client = AsyncMock()
         mock_client.request = AsyncMock(return_value=mock_resp)

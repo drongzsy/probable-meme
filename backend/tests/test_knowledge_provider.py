@@ -142,6 +142,18 @@ class TestAnythingLLMKnowledgeProvider:
 
 
 class TestKnowledgeService:
+    def test_resolve_workspace_id_uses_numeric_kb_for_ragwebui(self, monkeypatch):
+        monkeypatch.setenv("KNOWLEDGE_PROVIDER", "ragwebui")
+        monkeypatch.setenv("KNOWLEDGE_WORKSPACE_SLUG", "ip-ops-kb")
+        monkeypatch.setenv("RAG_DEFAULT_KB_ID", "1")
+        from core.config import get_settings
+        get_settings.cache_clear()
+        from modules.knowledge.service import KnowledgeService
+
+        service = KnowledgeService.from_settings()
+        assert service.resolve_workspace_id() == "1"
+        assert service.resolve_workspace_id("ip-ops-kb") == "1"
+
     def test_resolve_workspace_id(self, monkeypatch):
         monkeypatch.setenv("KNOWLEDGE_WORKSPACE_SLUG", "ip-ops-kb")
         from core.config import get_settings

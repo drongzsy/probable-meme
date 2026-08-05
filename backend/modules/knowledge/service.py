@@ -72,6 +72,11 @@ class KnowledgeService:
 
     def resolve_workspace_id(self, workspace_id: str | None = None) -> str:
         settings = get_settings()
+        if self.provider.name == "ragwebui":
+            kb_id = settings.rag_default_kb_id
+            if not workspace_id or workspace_id in {settings.knowledge_workspace_slug, settings.knowledge_workspace_id, kb_id}:
+                return kb_id
+            return workspace_id
         if not workspace_id:
             return settings.knowledge_workspace_slug
         if workspace_id in {settings.knowledge_workspace_slug, settings.knowledge_workspace_id}:
@@ -92,7 +97,7 @@ class KnowledgeService:
                 "base_url": getattr(settings, "knowledge_base_url", ""),
                 "error": str(exc),
             }
-        workspace_id = settings.knowledge_workspace_slug
+        workspace_id = self.resolve_workspace_id()
         workspace_data: dict[str, Any] = {}
         documents: list[dict[str, Any]] = []
         if provider_health.get("available"):

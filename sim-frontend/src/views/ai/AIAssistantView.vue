@@ -25,6 +25,14 @@
                   placeholder="例如：为核心路由器配置 OSPF、接口地址和静态路由，并提示风险"
                 />
               </el-form-item>
+              <el-form-item label="待审查配置">
+                <el-input
+                  v-model="reviewForm.config_text"
+                  type="textarea"
+                  :rows="7"
+                  placeholder="粘贴需要审查的华为 VRP 配置，例如 interface、IP、路由协议或 ACL 配置"
+                />
+              </el-form-item>
             </el-form>
             <div class="button-row">
               <el-button type="primary" :loading="validateLoading" @click="handleGenerateAndValidate">生成并校验</el-button>
@@ -264,6 +272,10 @@ const validateForm = ref({
   natural_language: '',
 })
 
+const reviewForm = ref({
+  config_text: '',
+})
+
 const reportForm = ref({
   title: '',
   context: '',
@@ -310,14 +322,14 @@ const handleGenerateAndValidate = async () => {
 }
 
 const handleReview = async () => {
-  if (!validateForm.value.natural_language.trim()) {
-    ElMessage.warning('请先输入配置需求或配置文本')
+  if (!reviewForm.value.config_text.trim()) {
+    ElMessage.warning('请输入待审查配置')
     return
   }
   reviewLoading.value = true
   try {
     reviewResult.value = await reviewConfig({
-      config_text: validateForm.value.natural_language,
+      config_text: reviewForm.value.config_text,
       device_model: validateForm.value.device_model,
     })
     activeTab.value = 'validate'

@@ -37,6 +37,10 @@ services:
       - KNOWLEDGE_REQUEST_TIMEOUT=${KNOWLEDGE_REQUEST_TIMEOUT:-60}
       - DEVICE_DEFAULT_USERNAME=${DEVICE_DEFAULT_USERNAME}
       - DEVICE_DEFAULT_PASSWORD=${DEVICE_DEFAULT_PASSWORD}
+      - RAG_BASE_URL=${RAG_BASE_URL}
+      - RAG_USERNAME=${RAG_USERNAME}
+      - RAG_PASSWORD=${RAG_PASSWORD}
+      - RAG_DEFAULT_KB_ID=${RAG_DEFAULT_KB_ID}
     volumes:
       - ./logs:/app/logs
     depends_on:
@@ -45,7 +49,7 @@ services:
       minio:
         condition: service_healthy
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://127.0.0.1:8000/api/v1/health"]
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health')"]
       interval: 30s
       timeout: 10s
       retries: 3

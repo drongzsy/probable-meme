@@ -124,7 +124,8 @@ class OpenAICompatibleProvider(LLMProvider):
         api_key: Optional[str] = None,
     ):
         settings = get_settings()
-        self.base_url = base_url or settings.llm_base_url
+        self.base_url = (base_url or settings.llm_base_url).rstrip("/")
+        self.api_base_url = self.base_url if self.base_url.endswith("/v1") else f"{self.base_url}/v1"
         self.model = model or settings.llm_model
         self.api_key = api_key or settings.llm_api_key
         self.default_max_tokens = settings.llm_max_tokens
@@ -137,7 +138,7 @@ class OpenAICompatibleProvider(LLMProvider):
     async def health_check(self) -> bool:
         try:
             resp = await self._client.get(
-                f"{self.base_url}/models",
+                f"{self.api_base_url}/models",
                 headers=self._build_headers(),
                 timeout=10
             )
@@ -182,7 +183,7 @@ class OpenAICompatibleProvider(LLMProvider):
     ) -> str:
         payload = self._build_payload(prompt, system, max_tokens, temperature, stream=False)
         resp = await self._client.post(
-            f"{self.base_url}/v1/chat/completions",
+            f"{self.api_base_url}/chat/completions",
             json=payload,
             headers=self._build_headers(),
         )
@@ -203,7 +204,7 @@ class OpenAICompatibleProvider(LLMProvider):
         payload = self._build_payload(prompt, system, max_tokens, temperature, stream=True)
         async with self._client.stream(
             "POST",
-            f"{self.base_url}/v1/chat/completions",
+            f"{self.api_base_url}/chat/completions",
             json=payload,
             headers=self._build_headers(),
         ) as resp:
@@ -222,7 +223,7 @@ class OpenAICompatibleProvider(LLMProvider):
     async def health_check(self) -> bool:
         try:
             resp = await self._client.get(
-                f"{self.base_url}/v1/models",
+                f"{self.api_base_url}/models",
                 headers=self._build_headers(),
                 timeout=10,
             )

@@ -1,8 +1,8 @@
 """公共测试fixtures"""
 import json
-import asyncio
 import pytest
 import pytest_asyncio
+import uvloop
 from unittest.mock import AsyncMock, MagicMock
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine, async_sessionmaker
 from sqlalchemy.pool import StaticPool
@@ -20,11 +20,8 @@ from modules.ai_text.models import AILog
 from modules.system.models import SystemConfig, BackgroundTask
 
 
-@pytest.fixture(scope="session")
-def event_loop():
-    loop = asyncio.new_event_loop()
-    yield loop
-    loop.close()
+def pytest_asyncio_loop_factories():
+    return {"uvloop": uvloop.new_event_loop}
 
 
 @pytest_asyncio.fixture(scope="session")

@@ -67,6 +67,29 @@ class GenerateValidateResponse(BaseModel):
     validation_suggestions: list[str] = Field(default_factory=list)
 
 
+class ConfigPlanDevice(BaseModel):
+    device_id: int = Field(..., gt=0)
+    hostname: str = Field(..., min_length=1, max_length=128)
+    role: str = Field("unknown", max_length=64)
+
+
+class ConfigPlanRequest(BaseModel):
+    natural_language: str = Field(..., min_length=1, max_length=5000)
+    devices: list[ConfigPlanDevice] = Field(..., min_length=1, max_length=50)
+
+
+class ConfigPlanItem(BaseModel):
+    device_id: int
+    config_content: str
+
+
+class ConfigPlanResponse(BaseModel):
+    assumptions: list[str] = Field(default_factory=list)
+    warnings: list[str] = Field(default_factory=list)
+    order: list[int] = Field(default_factory=list)
+    items: list[ConfigPlanItem]
+
+
 class ReportRequest(BaseModel):
     """AI报告助手请求"""
     title: str = Field(..., min_length=1, max_length=200, description="报告标题")

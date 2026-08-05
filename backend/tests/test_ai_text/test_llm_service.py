@@ -71,6 +71,24 @@ class TestLLMServiceGenerateCLI:
         assert result["commands"] == []
         assert "格式异常" in result["warnings"][0]
 
+    @pytest.mark.asyncio
+    @patch("modules.ai_text.llm_service.create_llm_provider")
+    async def test_generate_cli_accepts_json_array_after_thinking_response(self, mock_factory, mock_db):
+        """思考文本后的数组式重试结果应转换为可展示的命令结果"""
+        provider = _make_mock_provider()
+        provider.generate.side_effect = [
+            "Thinking Process:\n模型未在首次响应中给出最终JSON。",
+            json.dumps(["isis 1", "network-entity 49.0001.0000.0000.0001.00"]),
+        ]
+        mock_factory.return_value = provider
+
+        from modules.ai_text.llm_service import LLMService
+        service = LLMService(db=mock_db, user_id=1)
+        result = await service.generate_cli_commands("为路由器接口配置ISIS")
+
+        assert result["commands"] == ["isis 1", "network-entity 49.0001.0000.0000.0001.00"]
+        assert result["explanation"] == "命令已生成"
+
 
 class TestLLMServiceGenerateAndValidate:
     """测试 generate_and_validate 闭环"""
@@ -135,6 +153,91 @@ class TestLLMServiceGenerateAndValidate:
 
 
 class TestLLMServiceStructuredAI:
+    @pytest.mark.asyncio
+    @patch("modules.ai_text.llm_service.create_llm_provider")
+    async def test_generate_config_plan_reports_model_connection_failure(self, mock_factory, mock_db):
+        mock_factory.return_value = _make_mock_provider("当前AI服务不可用，请稍后重试。")
+
+        from modules.ai_text.llm_service import LLMService
+        result = await LLMService(db=mock_db, user_id=1).generate_config_plan(
+            "生成配置", [{"device_id": 1, "hostname": "A-BRAS"}]
+        )
+
+        assert result["items"] == []
+        assert result["warnings"] == ["AI服务连接失败，请稍后重试。"]
+
+    @pytest.mark.asyncio
+    @patch("modules.ai_text.llm_service.create_llm_provider")
+    async def test_generate_config_plan_accepts_six_device_names_from_markdown_json(self, mock_factory, mock_db):
+        devices = [
+            {"device_id": 1, "hostname": "A-BRAS"},
+            {"device_id": 2, "hostname": "A_MB_1"},
+            {"device_id": 3, "hostname": "A_MB_2"},
+            {"device_id": 4, "hostname": "A-PE-1"},
+            {"device_id": 5, "hostname": "A-PE-2"},
+            {"device_id": 6, "hostname": "A-RR"},
+        ]
+        response = """以下是脚本：
+```json
+{"items": [
+  {"device": "A-BRAS", "config_content": "interface GigabitEthernet3/0/8"},
+  {"device": "A_MB_1", "config_content": "ip ip-prefix BRAS index 10 permit 10.1.1.0 30"},
+  {"device_name": "A_MB_2", "config_content": "route-policy BRAS permit node 10"},
+  {"hostname": "A-PE-1", "config_content": "bgp 65000"},
+  {"device": "A-PE-2", "config_content": "bgp 65000"},
+  {"device": "A-RR", "config_content": "bgp 65000"}
+]}
+```
+"""
+        mock_factory.return_value = _make_mock_provider(response)
+
+        from modules.ai_text.llm_service import LLMService
+        result = await LLMService(db=mock_db, user_id=1).generate_config_plan("生成多设备脚本", devices)
+
+        assert [item["device_id"] for item in result["items"]] == [1, 2, 3, 4, 5, 6]
+
+    @pytest.mark.asyncio
+    @patch("modules.ai_text.llm_service.create_llm_provider")
+    async def test_generate_config_plan_accepts_six_markdown_device_script_sections(self, mock_factory, mock_db):
+        devices = [
+            {"device_id": 1, "hostname": "A-BRAS"}, {"device_id": 2, "hostname": "A_MB_1"},
+            {"device_id": 3, "hostname": "A_MB_2"}, {"device_id": 4, "hostname": "A-PE-1"},
+            {"device_id": 5, "hostname": "A-PE-2"}, {"device_id": 6, "hostname": "A-RR"},
+        ]
+        response = """### A-BRAS 配置
+interface GigabitEthernet3/0/8
+ ip address 10.1.1.1 255.255.255.252
+### A_MB_1 配置
+ip ip-prefix BRAS index 10 permit 10.1.1.0 30
+### A_MB_2 配置
+route-policy BRAS permit node 10
+### A-PE-1 配置
+bgp 65000
+### A-PE-2 配置
+bgp 65000
+### A-RR 配置
+bgp 65000
+"""
+        mock_factory.return_value = _make_mock_provider(response)
+
+        from modules.ai_text.llm_service import LLMService
+        result = await LLMService(db=mock_db, user_id=1).generate_config_plan("生成多设备脚本", devices)
+
+        assert [item["device_id"] for item in result["items"]] == [1, 2, 3, 4, 5, 6]
+        assert result["items"][0]["config_content"].startswith("interface GigabitEthernet3/0/8")
+
+    @pytest.mark.asyncio
+    @patch("modules.ai_text.llm_service.create_llm_provider")
+    async def test_generate_config_plan_keeps_per_device_scripts(self, mock_factory, mock_db):
+        provider = _make_mock_provider(json.dumps({
+            "assumptions": ["接口已存在"], "warnings": [], "order": [1, 2],
+            "items": [{"device_id": 1, "config_content": "isis 1"}, {"device_id": 2, "config_content": "isis 2"}],
+        }))
+        mock_factory.return_value = provider
+        from modules.ai_text.llm_service import LLMService
+        result = await LLMService(db=mock_db, user_id=1).generate_config_plan("配置ISIS", [{"device_id": 1, "hostname": "R1"}, {"device_id": 2, "hostname": "R2"}])
+        assert result["items"] == [{"device_id": 1, "config_content": "isis 1"}, {"device_id": 2, "config_content": "isis 2"}]
+
     @pytest.mark.asyncio
     @patch("modules.ai_text.llm_service.create_llm_provider")
     async def test_generate_report(self, mock_factory, mock_db):
