@@ -7,6 +7,9 @@
         <el-button v-if="canConfirmRuntimeBaseline" type="warning" @click="confirmRuntimeBaseline">确认eNSP基线</el-button>
         <el-button @click="selectExcel">导入Excel基线</el-button>
         <el-button @click="openVersions">版本记录</el-button>
+        <el-button @click="saveDraft">保存草稿</el-button>
+        <el-button @click="restorePublished">恢复已发布布局</el-button>
+        <el-button type="primary" @click="publishToDashboard">发布到运维总览</el-button>
         <input ref="fileInput" class="file-input" type="file" accept=".xlsx" @change="onExcelSelected">
       </div>
       <div class="toolbar-counts">
@@ -98,14 +101,18 @@ import {
   getLatestRuntimeCheck,
   getTopologies,
   getTopologyLinks,
+  getTopologyLayout,
   getTopologyVersions,
   importTopologyBaseline,
+  publishTopologyLayout,
   rollbackTopologyVersion,
+  saveTopologyLayoutDraft,
   validateTopologyImport,
   type DeviceRecord,
   type ImportPreview,
   type RuntimeCheckResult,
   type TopologyLinkRecord,
+  type TopologyLayoutPosition,
   type TopologyRuntimeDiff,
   type TopologyVersion,
 } from '../../api/device'
@@ -152,6 +159,8 @@ const versionsVisible = ref(false)
 const versionsLoading = ref(false)
 const versions = ref<TopologyVersion[]>([])
 const runtimeCheck = ref<RuntimeCheckResult | null>(null)
+const draftPositions = ref<Record<string, TopologyLayoutPosition>>({})
+const renderedPositions = ref<Record<string, TopologyLayoutPosition>>({})
 
 const canConfirmRuntimeBaseline = computed(() => Boolean(
   runtimeCheck.value
@@ -212,10 +221,11 @@ const loadTopology = async () => {
     if (!topologies || !topologies.length) return
 
     topologyId.value = topologies[0].id
-    const [devices, links, latestCheck] = await Promise.all([
+    const [devices, links, latestCheck, layout] = await Promise.all([
       getDevices({ topology_id: topologyId.value }),
       getTopologyLinks(topologyId.value),
       getLatestRuntimeCheck(topologyId.value),
+      getTopologyLayout(topologyId.value),
     ])
 
     nodes.value = devices.map((d: DeviceRecord) => ({
@@ -245,6 +255,7 @@ const loadTopology = async () => {
     }))
     runtimeCheck.value = latestCheck
     edges.value = applyRuntimeDiff(baseEdges, latestCheck?.diff)
+    draftPositions.value = layout.draft_positions
 
     await nextTick()
     renderGraph()
@@ -252,6 +263,47 @@ const loadTopology = async () => {
     ElMessage.error('加载拓扑失败')
   } finally {
     loading.value = false
+  }
+}
+
+const currentPositions = () => Object.fromEntries(nodes.value.map(node => [
+  node.id,
+  draftPositions.value[node.id] || renderedPositions.value[node.id],
+]).filter(([, position]) => Boolean(position))) as Record<string, TopologyLayoutPosition>
+
+const saveDraft = async () => {
+  if (!topologyId.value) return
+  try {
+    const layout = await saveTopologyLayoutDraft(topologyId.value, currentPositions())
+    draftPositions.value = layout.draft_positions
+    ElMessage.success('拓扑草稿已保存')
+  } catch {
+    ElMessage.error('拓扑草稿保存失败')
+  }
+}
+
+const restorePublished = async () => {
+  if (!topologyId.value) return
+  try {
+    const layout = await getTopologyLayout(topologyId.value)
+    draftPositions.value = layout.published_positions
+    renderGraph()
+    ElMessage.success('已恢复已发布布局')
+  } catch {
+    ElMessage.error('恢复已发布布局失败')
+  }
+}
+
+const publishToDashboard = async () => {
+  if (!topologyId.value) return
+  try {
+    const saved = await saveTopologyLayoutDraft(topologyId.value, currentPositions())
+    draftPositions.value = saved.draft_positions
+    const layout = await publishTopologyLayout(topologyId.value)
+    draftPositions.value = layout.published_positions
+    ElMessage.success('已发布到运维总览')
+  } catch {
+    ElMessage.error('发布到运维总览失败')
   }
 }
 
@@ -509,6 +561,14 @@ const renderGraph = () => {
   // 构建位置映射
   const nodePositions: Record<string, { x: number; y: number }> = {}
   layoutNodes.forEach(n => { nodePositions[n.id] = { x: n.x, y: n.y } })
+  layoutNodes.forEach(node => {
+    const saved = draftPositions.value[node.id]
+    if (saved) nodePositions[node.id] = { x: saved.x * width, y: saved.y * height }
+  })
+  renderedPositions.value = Object.fromEntries(Object.entries(nodePositions).map(([id, position]) => [
+    id,
+    { x: position.x / width, y: position.y / height },
+  ]))
 
   // ==================== 绘制层标签 ====================
   const layerGroup = document.createElementNS('http://www.w3.org/2000/svg', 'g')
@@ -543,6 +603,22 @@ const renderGraph = () => {
 
   // ==================== 绘制链路 ====================
   const edgeGroup = document.createElementNS('http://www.w3.org/2000/svg', 'g')
+  const edgeLines: Array<{ edge: GraphEdge; line: SVGLineElement }> = []
+
+  const updateEdgeLine = (line: SVGLineElement, edge: GraphEdge) => {
+    const sourcePos = nodePositions[edge.source]
+    const targetPos = nodePositions[edge.target]
+    if (!sourcePos || !targetPos) return
+    const dx = targetPos.x - sourcePos.x
+    const dy = targetPos.y - sourcePos.y
+    const dist = Math.sqrt(dx * dx + dy * dy)
+    const offsetX = dist > 0 ? (dx / dist) * 28 : 0
+    const offsetY = dist > 0 ? (dy / dist) * 28 : 0
+    line.setAttribute('x1', String(sourcePos.x + offsetX))
+    line.setAttribute('y1', String(sourcePos.y + offsetY))
+    line.setAttribute('x2', String(targetPos.x - offsetX))
+    line.setAttribute('y2', String(targetPos.y - offsetY))
+  }
 
   edges.value.forEach(edge => {
     const sourcePos = nodePositions[edge.source]
@@ -551,18 +627,7 @@ const renderGraph = () => {
 
     const line = document.createElementNS('http://www.w3.org/2000/svg', 'line')
 
-    // 偏移端点到节点边界
-    const dx = targetPos.x - sourcePos.x
-    const dy = targetPos.y - sourcePos.y
-    const dist = Math.sqrt(dx * dx + dy * dy)
-    const nodeRadius = 28
-    const offsetX = dist > 0 ? (dx / dist) * nodeRadius : 0
-    const offsetY = dist > 0 ? (dy / dist) * nodeRadius : 0
-
-    line.setAttribute('x1', String(sourcePos.x + offsetX))
-    line.setAttribute('y1', String(sourcePos.y + offsetY))
-    line.setAttribute('x2', String(targetPos.x - offsetX))
-    line.setAttribute('y2', String(targetPos.y - offsetY))
+    updateEdgeLine(line, edge)
 
     // 链路样式
     if (edge.runtime_diff === 'missing') {
@@ -586,6 +651,7 @@ const renderGraph = () => {
     }
 
     edgeGroup.appendChild(line)
+    edgeLines.push({ edge, line })
 
     const edgeTitle = document.createElementNS('http://www.w3.org/2000/svg', 'title')
     edgeTitle.textContent = [
@@ -602,6 +668,37 @@ const renderGraph = () => {
 
   // ==================== 绘制设备节点 ====================
   const nodeGroup = document.createElementNS('http://www.w3.org/2000/svg', 'g')
+  const nodeElements: Record<string, SVGElement[]> = {}
+  let activeNodeId = ''
+  let activePointerId = -1
+
+  const updateNode = (nodeId: string) => {
+    const position = nodePositions[nodeId]
+    if (!position) return
+    nodeElements[nodeId]?.forEach((element, index) => {
+      element.setAttribute('x', String(position.x))
+      if (element.tagName === 'circle') element.setAttribute('cx', String(position.x))
+      if (element.tagName === 'circle') element.setAttribute('cy', String(position.y))
+      if (element.tagName === 'text') element.setAttribute('y', String(position.y + [1, 40, 54][index - 2]))
+    })
+    edgeLines.filter(({ edge }) => edge.source === nodeId || edge.target === nodeId)
+      .forEach(({ edge, line }) => updateEdgeLine(line, edge))
+  }
+
+  svg.addEventListener('pointermove', event => {
+    if (!activeNodeId) return
+    const rect = svg.getBoundingClientRect()
+    const x = Math.min(width - 36, Math.max(36, (event.clientX - rect.left) * width / rect.width))
+    const y = Math.min(height - 60, Math.max(36, (event.clientY - rect.top) * height / rect.height))
+    nodePositions[activeNodeId] = { x, y }
+    draftPositions.value[activeNodeId] = { x: x / width, y: y / height }
+    renderedPositions.value[activeNodeId] = draftPositions.value[activeNodeId]
+    updateNode(activeNodeId)
+  })
+  svg.addEventListener('pointerup', () => {
+    activeNodeId = ''
+    activePointerId = -1
+  })
 
   layoutNodes.forEach(node => {
     const pos = nodePositions[node.id]
@@ -609,6 +706,12 @@ const renderGraph = () => {
 
     const g = document.createElementNS('http://www.w3.org/2000/svg', 'g')
     g.setAttribute('cursor', 'pointer')
+    g.addEventListener('pointerdown', event => {
+      activeNodeId = node.id
+      activePointerId = event.pointerId
+      g.setPointerCapture(event.pointerId)
+      event.preventDefault()
+    })
 
     // 设备类型颜色边框
     const typeColor = DEVICE_TYPE_COLORS[node.type] || '#d9d9d9'
@@ -679,6 +782,8 @@ const renderGraph = () => {
       `型号: ${node.model || '-'}`,
     ].join('\n')
     g.appendChild(title)
+
+    nodeElements[node.id] = [outerCircle, innerCircle, iconText, hostname, ipText]
 
     nodeGroup.appendChild(g)
   })

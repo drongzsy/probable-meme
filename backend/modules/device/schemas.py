@@ -27,6 +27,20 @@ class TopologyLinkCreate(BaseModel):
     discovery_source: str = "manual"
 
 
+class TopologyLayoutPosition(BaseModel):
+    x: float = Field(..., ge=0, le=1)
+    y: float = Field(..., ge=0, le=1)
+
+
+class TopologyLayoutUpdate(BaseModel):
+    positions: dict[int, TopologyLayoutPosition]
+
+
+class TopologyLayoutResponse(BaseModel):
+    draft_positions: dict[str, TopologyLayoutPosition]
+    published_positions: dict[str, TopologyLayoutPosition]
+
+
 class DeviceUpdate(BaseModel):
     hostname: Optional[str] = None
     mgmt_ip: Optional[str] = None

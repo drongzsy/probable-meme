@@ -109,6 +109,33 @@ def test_snapshot_diff_preserves_parallel_links():
 
 
 @pytest.mark.asyncio
+async def test_latest_runtime_check_normalizes_legacy_object_errors():
+    check = SimpleNamespace(
+        id=3,
+        status="different",
+        ssh_success=21,
+        ssh_failed=0,
+        observed_links_json="[]",
+        diff_json=json.dumps({"missing": [], "unexpected": []}),
+        errors_json=json.dumps({"policy": "exclude_inactive_unassigned_physical_links"}),
+        created_at=None,
+    )
+
+    class Result:
+        def scalar_one_or_none(self):
+            return check
+
+    class Session:
+        async def execute(self, statement):
+            return Result()
+
+    result = await TopologyService.get_latest_runtime_check(Session(), 1)
+
+    assert result is not None
+    assert result["errors"] == ['{"policy": "exclude_inactive_unassigned_physical_links"}']
+
+
+@pytest.mark.asyncio
 async def test_import_versions_diff_and_rollback(client, test_session_factory):
     async with test_session_factory() as db:
         user = User(

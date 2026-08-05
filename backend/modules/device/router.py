@@ -20,6 +20,8 @@ from modules.device.schemas import (
     TopologyVersionResponse,
     TopologyLinkResponse,
     TopologyLinkCreate,
+    TopologyLayoutResponse,
+    TopologyLayoutUpdate,
 )
 from modules.device.models import DeviceStatus
 from modules.device.baseline_service import TopologyBaselineService
@@ -112,6 +114,42 @@ async def get_topology(topology_id: int, db: AsyncSession = Depends(get_async_se
         return await TopologyService.get_topology(db, topology_id)
     except ValueError as e:
         raise HTTPException(status_code=404, detail=str(e))
+
+
+@router.get("/topologies/{topology_id}/layout", response_model=TopologyLayoutResponse)
+async def get_topology_layout(topology_id: int, db: AsyncSession = Depends(get_async_session), current_user: dict = Depends(get_current_user)):
+    try:
+        return await TopologyService.get_layout(db, topology_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.put("/topologies/{topology_id}/layout/draft", response_model=TopologyLayoutResponse)
+async def save_topology_layout_draft(topology_id: int, data: TopologyLayoutUpdate, db: AsyncSession = Depends(get_async_session), current_user: dict = Depends(get_current_user)):
+    try:
+        layout = await TopologyService.save_layout_draft(
+            db, topology_id, data.positions, current_user["username"]
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    await AuditService.log(
+        db, current_user["user_id"], current_user["username"], "device", "save_layout_draft",
+        "topology", str(topology_id), {"position_count": len(data.positions)},
+    )
+    return layout
+
+
+@router.post("/topologies/{topology_id}/layout/publish", response_model=TopologyLayoutResponse)
+async def publish_topology_layout(topology_id: int, db: AsyncSession = Depends(get_async_session), current_user: dict = Depends(get_current_user)):
+    try:
+        layout = await TopologyService.publish_layout(db, topology_id, current_user["username"])
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    await AuditService.log(
+        db, current_user["user_id"], current_user["username"], "device", "publish_layout",
+        "topology", str(topology_id), {"position_count": len(layout["published_positions"])},
+    )
+    return layout
 
 
 @router.post("/devices/health-check")

@@ -9,6 +9,7 @@ from core.security import credential_encryptor
 from core.config import get_settings
 from core.logger import get_logger
 from modules.device.models import Device, Topology, TopologyLink, TopologyRuntimeCheck, TopologyVersion, DeviceStatus, validate_status_transition
+from modules.system.service import SystemService
 
 logger = get_logger("topology")
 
@@ -166,6 +167,78 @@ class DeviceService:
 
 class TopologyService:
     @staticmethod
+    def _layout_key(topology_id: int, kind: str) -> str:
+        return f"topology:{topology_id}:layout:{kind}"
+
+    @staticmethod
+    def _read_layout_positions(value: str | None, device_ids: set[int]) -> dict[str, dict[str, float]]:
+        try:
+            positions = json.loads(value or "{}")
+        except json.JSONDecodeError:
+            return {}
+        if not isinstance(positions, dict):
+            return {}
+        return {
+            str(device_id): {"x": position["x"], "y": position["y"]}
+            for key, position in positions.items()
+            if str(key).isdigit()
+            and (device_id := int(key)) in device_ids
+            and isinstance(position, dict)
+            and isinstance(position.get("x"), (int, float))
+            and isinstance(position.get("y"), (int, float))
+            and 0 <= position["x"] <= 1
+            and 0 <= position["y"] <= 1
+        }
+
+    @staticmethod
+    async def get_layout(db: AsyncSession, topology_id: int) -> dict:
+        await TopologyService.get_topology(db, topology_id)
+        devices = await DeviceService.get_devices_by_topology(db, topology_id)
+        device_ids = {device.id for device in devices}
+        keys = [TopologyService._layout_key(topology_id, kind) for kind in ("draft", "published")]
+        from modules.system.models import SystemConfig
+        configs = (await db.execute(select(SystemConfig).where(SystemConfig.config_key.in_(keys)))).scalars().all()
+        values = {config.config_key: config.config_value for config in configs}
+        return {
+            "draft_positions": TopologyService._read_layout_positions(values.get(keys[0]), device_ids),
+            "published_positions": TopologyService._read_layout_positions(values.get(keys[1]), device_ids),
+        }
+
+    @staticmethod
+    async def save_layout_draft(db: AsyncSession, topology_id: int, positions: dict[int, dict], username: str) -> dict:
+        await TopologyService.get_topology(db, topology_id)
+        device_ids = {device.id for device in await DeviceService.get_devices_by_topology(db, topology_id)}
+        if not set(positions).issubset(device_ids):
+            raise ValueError("布局包含不属于该拓扑的设备")
+        serialized = {str(device_id): {"x": position.x, "y": position.y} for device_id, position in positions.items()}
+        await SystemService.set_config(
+            db,
+            TopologyService._layout_key(topology_id, "draft"),
+            json.dumps(serialized),
+            "拓扑布局草稿",
+            username,
+        )
+        return await TopologyService.get_layout(db, topology_id)
+
+    @staticmethod
+    async def publish_layout(db: AsyncSession, topology_id: int, username: str) -> dict:
+        await TopologyService.get_topology(db, topology_id)
+        from modules.system.models import SystemConfig
+        draft = (await db.execute(select(SystemConfig).where(
+            SystemConfig.config_key == TopologyService._layout_key(topology_id, "draft")
+        ))).scalar_one_or_none()
+        if draft is None:
+            raise ValueError("没有可发布的布局草稿")
+        await SystemService.set_config(
+            db,
+            TopologyService._layout_key(topology_id, "published"),
+            draft.config_value,
+            "已发布拓扑布局",
+            username,
+        )
+        return await TopologyService.get_layout(db, topology_id)
+
+    @staticmethod
     async def discover_via_lldp(db: AsyncSession, topology_id: int) -> dict:
         """Collect LLDP runtime state and record differences without changing baseline links."""
         from modules.device.topology_import import compare_topology_links
@@ -305,6 +378,7 @@ class TopologyService:
         )).scalar_one_or_none()
         if not check:
             return None
+        errors = json.loads(check.errors_json or "[]")
         return {
             "check_id": check.id,
             "status": check.status,
@@ -312,7 +386,7 @@ class TopologyService:
             "ssh_failed": check.ssh_failed,
             "links": json.loads(check.observed_links_json),
             "diff": json.loads(check.diff_json),
-            "errors": json.loads(check.errors_json or "[]"),
+            "errors": errors if isinstance(errors, list) else [json.dumps(errors, ensure_ascii=False, sort_keys=True)],
             "created_at": check.created_at,
         }
 

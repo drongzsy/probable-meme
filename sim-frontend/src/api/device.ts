@@ -87,10 +87,20 @@ export interface TopologyVersion {
   created_at: string
 }
 
+export interface TopologyLayoutPosition {
+  x: number
+  y: number
+}
+
+export interface TopologyLayout {
+  draft_positions: Record<string, TopologyLayoutPosition>
+  published_positions: Record<string, TopologyLayoutPosition>
+}
+
 export const getDevices = (params?: { topology_id?: number; status?: string }) =>
   request.get<DeviceRecord[], DeviceRecord[]>('/devices', { params })
 
-export const getDevice = (id: number) => request.get(`/devices/${id}`)
+export const getDevice = (id: number) => request.get<DeviceRecord, DeviceRecord>(`/devices/${id}`)
 
 export const createDevice = (data: any) => request.post('/devices', data)
 
@@ -104,6 +114,15 @@ export const createTopology = (data: any) => request.post('/topologies', data)
 
 export const getTopologyLinks = (topologyId: number) =>
   request.get<TopologyLinkRecord[], TopologyLinkRecord[]>(`/topologies/${topologyId}/links`)
+
+export const getTopologyLayout = (topologyId: number) =>
+  request.get<TopologyLayout, TopologyLayout>(`/topologies/${topologyId}/layout`)
+
+export const saveTopologyLayoutDraft = (topologyId: number, positions: Record<string, TopologyLayoutPosition>) =>
+  request.put<TopologyLayout, TopologyLayout>(`/topologies/${topologyId}/layout/draft`, { positions })
+
+export const publishTopologyLayout = (topologyId: number) =>
+  request.post<TopologyLayout, TopologyLayout>(`/topologies/${topologyId}/layout/publish`)
 
 export const discoverTopologyLinks = (topologyId: number) =>
   request.post<RuntimeCheckResult, RuntimeCheckResult>(`/topologies/${topologyId}/discover`)
