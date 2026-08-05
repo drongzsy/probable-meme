@@ -276,3 +276,10 @@
 - 修改：日志行新增“查看变更”详情，展示对应任务的下发脚本、设备回读结果、失败原因和校验差异；当任务存在关联的后快照且可找到同设备的较早快照时，同时展示两份快照的实际差异；缺少前后快照时明确提示，仅展示脚本与结果。
 - 后端：`ConfigVersionResponse` 暴露已有的 `source` 和 `deploy_task_id`，供前端关联任务后快照；未新增、修改或删除任何数据。
 - 验证：新增 Schema 回归测试先失败后通过；`PYTHONPATH=backend backend/.venv/bin/python -m pytest backend/tests/test_deploy/test_config_version_schema.py backend/tests/test_deploy/test_config_verifier.py -q` 结果为 `8 passed`；`npx vite build` 结果为 `built in 27.26s`；`git diff --check` 通过。`sim-backend` 已更新 Schema 并重启，未连接设备或执行下发。
+
+## 2026-08-05 Git 历史凭据脱敏
+
+- 处理：重写所有可达 Git 历史，移除旧版 `.env.example`；随后以仅含占位符的安全模板重新提交。
+- 清理：移除 6 条仍指向旧树对象的 Codex 内部捕获引用，过期所有 reflog 并立即回收对象；未修改运行 `.env`、Docker 数据、恢复工作树或依赖目录。
+- 验证：历史中 `.env.example` 仅保留当前安全版本；高置信度密钥、私钥和含凭据 URL 扫描均无命中；`git fsck --unreachable` 无输出。
+- 发布状态：尚未配置 Git 远端，未推送。后续需要用户提供 GitHub 仓库地址，并再次明确授权添加远端和推送。
