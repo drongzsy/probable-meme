@@ -8,6 +8,7 @@ from core.config import get_settings
 from modules.auth.models import AuditLog
 from modules.deploy.models import ChangeLevel, DeployStatus, DeployTask
 from modules.device.models import Device, DeviceStatus, Topology, TopologyLink, TopologyType
+from modules.device.service import TopologyService
 from modules.monitor.models import Alarm, AlarmStatus
 from modules.system.models import BackgroundTask, TaskStatus
 from modules.training.models import TrainingSession
@@ -77,6 +78,9 @@ class DashboardService:
                     for link in links
                 ],
             }
+            topology_summary["published_positions"] = (
+                await TopologyService.get_layout(db, topology.id)
+            )["published_positions"]
 
         deploy_tasks = list(
             (

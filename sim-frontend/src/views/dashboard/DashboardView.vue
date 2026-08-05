@@ -63,7 +63,8 @@
       </section>
 
       <div class="primary-grid">
-        <section class="panel topology-panel">
+        <div class="topology-column">
+          <section class="panel topology-panel">
           <header class="panel-header">
             <div><span class="section-kicker">网络态势</span><h2>{{ summary.topology?.name || '基线拓扑' }}</h2></div>
             <div class="panel-actions">
@@ -82,7 +83,7 @@
                   :class="{ down: link.status !== 'up' }"
                 />
               </g>
-              <g v-for="node in topologyNodes" :key="node.id" class="topology-node" :transform="`translate(${node.x}, ${node.y})`">
+              <g v-for="node in topologyNodes" :key="node.id" class="topology-node" :class="{ selected: selectedDevice?.id === node.id }" :transform="`translate(${node.x}, ${node.y})`" @click.stop="selectDevice(node)">
                 <circle r="24" :class="node.status" />
                 <text class="node-type" text-anchor="middle" y="4">{{ deviceMark(node.device_type) }}</text>
                 <text class="node-name" text-anchor="middle" y="43">{{ node.hostname }}</text>
@@ -96,7 +97,28 @@
               <span><i class="legend-line"></i>链路</span>
             </div>
           </div>
-        </section>
+          </section>
+
+          <section v-if="selectedDevice" class="panel command-panel">
+              <header class="panel-header">
+                <div><span class="section-kicker">即时命令</span><h2>{{ selectedDevice.hostname }}</h2></div>
+                <el-button link @click="closeDrawer">关闭</el-button>
+              </header>
+              <div class="device-meta">
+                <span>{{ selectedDevice.mgmt_ip || '管理地址加载中' }}</span>
+                <span :class="selectedDevice.status === 'online' ? 'ok-text' : 'warn-text'">{{ statusLabel(selectedDevice.status) }}</span>
+                <span :class="sshReady ? 'ok-text' : 'muted-text'">SSH {{ sshReady ? '已就绪' : '连接中' }}</span>
+              </div>
+              <el-input v-model="commandText" type="textarea" :rows="6" placeholder="输入多行 VRP 命令；将直接发送至当前设备" />
+              <div class="command-actions">
+                <el-button :disabled="!commandText.trim() || !sshReady" type="primary" @click="sendCommand">确认下发</el-button>
+                <el-button link type="primary" @click="router.push(`/webssh/${selectedDevice.id}`)">完整 WebSSH</el-button>
+              </div>
+              <div class="console-wrap">
+                <WebSSHConsole ref="terminalRef" :device-id="selectedDevice.id" :auto-connect="true" @ready="sshReady = $event" />
+              </div>
+          </section>
+        </div>
 
         <aside class="operations-column">
           <section class="panel task-panel">
@@ -130,19 +152,30 @@
             <button v-for="risk in summary.risks.items" :key="risk.title" class="risk-row" @click="router.push(risk.route)">
               <i :class="risk.level"></i><span><strong>{{ risk.title }}</strong><small>{{ risk.detail }}</small><small class="recommendation">建议：{{ risk.recommendation }}</small></span><b>›</b>
             </button>
-            <div class="ai-note">
-              {{ summary.services.llm.status === 'configured' ? '模型已配置；当前建议基于已落库状态生成，不阻塞等待实时推理。' : '模型未配置；当前建议由设备、任务与告警状态生成。' }}
+            <div class="ai-note">选择拓扑中的设备后，可使用 AI 配置助手生成、校验并填入即时命令；AI 不会自动下发。</div>
+          </section>
+          <section class="panel ai-config-panel">
+            <header class="panel-header">
+              <div><span class="section-kicker">智能辅助</span><h2>AI 配置助手</h2></div>
+              <span class="meta">{{ selectedDevice ? selectedDevice.hostname : '请选择拓扑设备' }}</span>
+            </header>
+            <el-input v-model="aiRequirement" type="textarea" :rows="3" :disabled="!selectedDevice" placeholder="描述已选设备需要完成的配置" />
+            <div class="command-actions">
+              <el-button :disabled="!selectedDevice" :loading="aiLoading" @click="generateAiCommands">生成并校验</el-button>
+              <el-button v-if="aiCommands.length" link type="primary" @click="commandText = aiCommands.join('\n')">填入命令</el-button>
             </div>
+            <pre v-if="aiCommands.length" class="ai-command-preview">{{ aiCommands.join('\n') }}</pre>
+            <p v-else-if="aiError" class="danger-text ai-error">{{ aiError }}</p>
           </section>
         </aside>
       </div>
 
       <section class="panel activity-panel">
         <header class="panel-header">
-          <div><span class="section-kicker">命令流 / 日志流</span><h2>最近执行记录</h2></div>
+          <div><span class="section-kicker">配置差异 / 执行日志</span><h2>最近执行记录</h2></div>
           <div class="panel-actions">
             <span class="meta">数据更新于 {{ formatTime(summary.generated_at) }}</span>
-            <el-button link type="warning" @click="router.push('/deploy')">配置差异 {{ summary.tasks.with_diff }}</el-button>
+            <el-button link type="warning" @click="router.push('/config-versions?tab=compare')">配置差异 {{ summary.tasks.with_diff }}</el-button>
             <el-button link type="primary" @click="router.push('/system/audit')">审计报告</el-button>
           </div>
         </header>
@@ -165,6 +198,10 @@ import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import axios from 'axios'
 import { getDashboardSummary, type DashboardLink, type DashboardNode, type DashboardSummary, type DashboardTask } from '../../api/dashboard'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import { getDevice, type DeviceRecord } from '../../api/device'
+import { generateAndValidate } from '../../api/ai'
+import WebSSHConsole from '../../components/WebSSHConsole.vue'
 
 const router = useRouter()
 const summary = ref<DashboardSummary | null>(null)
@@ -172,6 +209,14 @@ const loading = ref(false)
 const error = ref('')
 const now = ref(new Date())
 let clockTimer = 0
+const selectedDevice = ref<(DashboardNode & Partial<DeviceRecord>) | null>(null)
+const commandText = ref('')
+const sshReady = ref(false)
+const terminalRef = ref<{ send: (content: string) => boolean } | null>(null)
+const aiRequirement = ref('')
+const aiLoading = ref(false)
+const aiCommands = ref<string[]>([])
+const aiError = ref('')
 
 const currentTime = computed(() => now.value.toLocaleString('zh-CN', { hour12: false }))
 const onlineRate = computed(() => summary.value?.devices.total ? Math.round(summary.value.devices.online / summary.value.devices.total * 100) : 0)
@@ -190,12 +235,16 @@ const layerFor = (node: DashboardNode) => {
 
 const topologyNodes = computed(() => {
   const nodes = summary.value?.topology?.nodes || []
+  const published = summary.value?.topology?.published_positions || {}
   const layers = [0, 1, 2, 3].map(layer => nodes.filter(node => layerFor(node) === layer))
-  return layers.flatMap((items, layer) => items.map((node, index) => ({
-    ...node,
-    x: [110, 360, 640, 890][layer],
-    y: 55 + (index + 1) * 450 / (items.length + 1),
-  })))
+  return layers.flatMap((items, layer) => items.map((node, index) => {
+    const position = published[String(node.id)]
+    return {
+      ...node,
+      x: position ? position.x * 1000 : [110, 360, 640, 890][layer],
+      y: position ? position.y * 560 : 55 + (index + 1) * 450 / (items.length + 1),
+    }
+  }))
 })
 
 const topologyLinks = computed(() => {
@@ -206,6 +255,72 @@ const topologyLinks = computed(() => {
     return source && target ? [{ ...link, x1: source.x, y1: source.y, x2: target.x, y2: target.y }] : []
   })
 })
+
+const selectDevice = async (node: DashboardNode) => {
+  commandText.value = ''
+  sshReady.value = false
+  aiRequirement.value = ''
+  aiCommands.value = []
+  aiError.value = ''
+  selectedDevice.value = node
+  try {
+    const device = await getDevice(node.id) as DeviceRecord
+    if (selectedDevice.value?.id === node.id) selectedDevice.value = { ...node, ...device }
+  } catch {
+    // Keep the selected topology node usable even if optional detail lookup fails.
+  }
+}
+
+const closeDrawer = () => {
+  selectedDevice.value = null
+  commandText.value = ''
+  sshReady.value = false
+  aiRequirement.value = ''
+  aiCommands.value = []
+  aiError.value = ''
+}
+
+const generateAiCommands = async () => {
+  if (!selectedDevice.value || !aiRequirement.value.trim()) {
+    ElMessage.warning('请输入配置需求。')
+    return
+  }
+  aiLoading.value = true
+  aiError.value = ''
+  aiCommands.value = []
+  try {
+    const result = await generateAndValidate({
+      natural_language: aiRequirement.value.trim(),
+      device_model: selectedDevice.value.model,
+    }) as { commands?: string[] }
+    aiCommands.value = Array.isArray(result.commands) ? result.commands.filter(Boolean) : []
+    if (!aiCommands.value.length) aiError.value = '未生成可填入的 CLI 命令，请调整需求后重试。'
+  } catch {
+    aiError.value = '配置生成失败，请稍后重试。'
+  } finally {
+    aiLoading.value = false
+  }
+}
+
+const sendCommand = async () => {
+  if (!selectedDevice.value || !commandText.value.trim() || !sshReady.value) return
+  const commands = commandText.value.trim()
+  try {
+    await ElMessageBox.confirm(
+      `目标设备：${selectedDevice.value.hostname}\n\n以下命令将直接通过 SSH 发送：\n${commands}`,
+      '确认即时下发',
+      { confirmButtonText: '发送命令', cancelButtonText: '取消', type: 'warning' },
+    )
+  } catch {
+    return
+  }
+  const input = commands.split(/\r?\n/).map(line => `${line}\r`).join('')
+  if (!terminalRef.value?.send(input)) {
+    ElMessage.warning('SSH 尚未就绪，请稍后重试。')
+    return
+  }
+  commandText.value = ''
+}
 
 const loadSummary = async () => {
   loading.value = true
@@ -261,18 +376,20 @@ onUnmounted(() => window.clearInterval(clockTimer))
 .kpi span { display: block; color: #8397a9; font-size: 12px; }
 .kpi strong { display: inline-block; margin: 7px 8px 2px 0; color: #f4f8fb; font-size: 28px; line-height: 1; }
 .kpi small { color: #71879a; font-size: 11px; }
-.primary-grid { display: grid; grid-template-columns: minmax(0, 1fr) 340px; min-height: 520px; border-bottom: 1px solid #273444; }
+.primary-grid { display: grid; grid-template-columns: minmax(0, 1fr) 380px; border-bottom: 1px solid #273444; }
 .panel { min-width: 0; background: #101922; }
-.topology-panel { padding: 18px 20px 12px; border-right: 1px solid #273444; }
+.topology-column { min-width: 0; align-self: start; border-right: 1px solid #273444; }
+.topology-panel { padding: 18px 20px 12px; }
 .panel-header { min-height: 42px; display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
 .panel-header h2 { margin: 2px 0 0; color: #edf5fa; font-size: 15px; line-height: 1.4; }
 .panel-actions { display: flex; align-items: center; gap: 12px; }
 .meta { color: #71879a; font-size: 11px; }
-.topology-canvas { position: relative; height: 450px; margin-top: 8px; overflow: hidden; background-color: #0d151e; background-image: linear-gradient(#17232f 1px, transparent 1px), linear-gradient(90deg, #17232f 1px, transparent 1px); background-size: 28px 28px; cursor: pointer; }
+.topology-canvas { position: relative; height: 330px; margin-top: 8px; overflow: hidden; background-color: #0d151e; background-image: linear-gradient(#17232f 1px, transparent 1px), linear-gradient(90deg, #17232f 1px, transparent 1px); background-size: 28px 28px; cursor: pointer; }
 .topology-canvas svg { width: 100%; height: 100%; }
 .topology-links line { stroke: #2a8fa8; stroke-width: 1.5; opacity: .7; }
 .topology-links line.down { stroke: #ff6b6b; stroke-dasharray: 6 5; }
 .topology-node circle { fill: #163442; stroke: #35c7d7; stroke-width: 3; }
+.topology-node.selected circle { stroke: #f0b45b; stroke-width: 5; }
 .topology-node circle.online { fill: #174632; stroke: #55d98c; }
 .topology-node circle.offline { fill: #4b2529; stroke: #ff6b6b; }
 .topology-node circle.maintenance { fill: #4a3820; stroke: #f0b45b; }
@@ -283,9 +400,17 @@ onUnmounted(() => window.clearInterval(clockTimer))
 .legend-dot { width: 7px; height: 7px; border-radius: 50%; background: #7f93a6; }
 .legend-dot.online { background: #55d98c; }.legend-dot.offline { background: #ff6b6b; }.legend-dot.unknown { background: #7f93a6; }
 .legend-line { width: 16px; border-top: 1px solid #35c7d7; }
-.operations-column { display: grid; grid-template-rows: 1fr auto; min-width: 0; }
+.operations-column { display: flex; flex-direction: column; min-width: 0; }
 .task-panel, .risk-panel { padding: 18px; }
 .task-panel { border-bottom: 1px solid #273444; }
+.risk-panel { border-bottom: 1px solid #273444; }
+.command-panel { display: flex; flex-direction: column; min-height: 0; padding: 18px 20px; border-top: 1px solid #273444; }
+.device-meta { display: flex; flex-wrap: wrap; gap: 7px 10px; margin: 10px 0; color: #8397a9; font-size: 11px; }
+.command-actions { display: flex; align-items: center; gap: 8px; margin: 10px 0; }
+.console-wrap { min-height: 150px; flex: 1; border: 1px solid #263444; background: #0d151e; }
+.ai-config-panel { padding: 16px 18px; }
+.ai-command-preview { max-height: 74px; margin: 0; overflow: auto; color: #b8c8d5; font-size: 11px; white-space: pre-wrap; }
+.ai-error { margin: 0; font-size: 11px; }
 .task-list { margin-top: 12px; }
 .task-row { display: block; width: 100%; padding: 10px 0; text-align: left; border: 0; border-bottom: 1px solid #202d39; background: transparent; color: inherit; cursor: pointer; }
 .task-row:hover strong { color: #35c7d7; }
@@ -314,9 +439,10 @@ onUnmounted(() => window.clearInterval(clockTimer))
   .kpi-grid { grid-template-columns: repeat(3, 1fr); }
   .kpi:nth-child(3) { border-right: 0; }.kpi:nth-child(-n+3) { border-bottom: 1px solid #273444; }
   .primary-grid { grid-template-columns: 1fr; }
-  .topology-panel { border-right: 0; border-bottom: 1px solid #273444; }
-  .operations-column { grid-template-columns: 1fr 1fr; grid-template-rows: auto; }
-  .task-panel { border-right: 1px solid #273444; border-bottom: 0; }
+  .topology-column { border-right: 0; border-bottom: 1px solid #273444; }
+  .operations-column { display: grid; grid-template-columns: 1fr 1fr; }
+  .task-panel { border-right: 1px solid #273444; }
+  .ai-config-panel { grid-column: 1 / -1; border-top: 1px solid #273444; }
 }
 @media (max-width: 760px) {
   .command-bar, .service-strip { align-items: flex-start; }.command-bar { flex-direction: column; }.service-strip { width: 100%; flex-wrap: wrap; gap: 12px 20px; }

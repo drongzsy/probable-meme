@@ -1,7 +1,7 @@
 """首页运维指挥中心响应契约。"""
 from datetime import datetime
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 
 class DeviceSummary(BaseModel):
@@ -38,6 +38,7 @@ class TopologySummary(BaseModel):
     link_count: int
     nodes: list[TopologyNode]
     links: list[TopologyEdge]
+    published_positions: dict[str, dict[str, float]] = Field(default_factory=dict)
 
 
 class TaskItem(BaseModel):

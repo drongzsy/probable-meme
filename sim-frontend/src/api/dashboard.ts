@@ -42,6 +42,7 @@ export interface DashboardSummary {
     link_count: number
     nodes: DashboardNode[]
     links: DashboardLink[]
+    published_positions: Record<string, { x: number; y: number }>
   }
   tasks: { active: number; pending: number; failed: number; with_diff: number; items: DashboardTask[] }
   alarms: {

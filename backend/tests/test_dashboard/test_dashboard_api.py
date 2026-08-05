@@ -17,7 +17,7 @@ from modules.device.models import (
     TopologyType,
 )
 from modules.monitor.models import Alarm, AlarmStatus
-from modules.system.models import BackgroundTask, TaskStatus
+from modules.system.models import BackgroundTask, SystemConfig, TaskStatus
 from modules.dashboard.service import DashboardService
 
 
@@ -182,3 +182,33 @@ async def test_dashboard_task_counts_are_not_limited_to_visible_items(
 
     assert summary["tasks"]["pending"] >= 11
     assert len(summary["tasks"]["items"]) <= 10
+
+
+@pytest.mark.asyncio
+async def test_dashboard_summary_exposes_published_topology_layout(test_session_factory):
+    async with test_session_factory() as db:
+        await db.execute(update(Topology).values(status="inactive"))
+        topology = Topology(name="Published Layout", topology_type=TopologyType.MAIN, status="active")
+        db.add(topology)
+        await db.flush()
+        device = Device(
+            hostname="published-layout-device",
+            mgmt_ip="198.51.100.250",
+            device_type=DeviceType.ROUTER,
+            vendor=DeviceVendor.HUAWEI,
+            status=DeviceStatus.UNKNOWN,
+            topology_id=topology.id,
+        )
+        db.add(device)
+        await db.flush()
+        db.add(SystemConfig(
+            config_key=f"topology:{topology.id}:layout:published",
+            config_value=f'{{"{device.id}": {{"x": 0.25, "y": 0.5}}}}',
+        ))
+        await db.commit()
+
+        summary = await DashboardService.get_summary(db)
+
+    assert summary["topology"]["published_positions"] == {
+        str(device.id): {"x": 0.25, "y": 0.5}
+    }

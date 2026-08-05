@@ -3,17 +3,23 @@
     <el-aside width="210px" class="app-aside" :class="{ open: navOpen }">
       <div class="logo"><span class="logo-mark">IP</span><span>仿真运维工作台<small>Operations Center</small></span></div>
       <el-menu :default-active="route.path" router background-color="#0d151e" text-color="#91a4b5" active-text-color="#35c7d7" @select="navOpen = false">
-        <el-menu-item index="/dashboard"><span>运维总览</span></el-menu-item>
-        <el-menu-item index="/devices"><span>设备管理</span></el-menu-item>
-        <el-menu-item index="/topology"><span>拓扑可视化</span></el-menu-item>
-        <el-menu-item index="/webssh"><span>WebSSH终端</span></el-menu-item>
-        <el-menu-item index="/ai"><span>AI助手</span></el-menu-item>
-        <el-menu-item index="/knowledge"><span>知识库管理</span></el-menu-item>
-        <el-menu-item index="/deploy"><span>配置下发</span></el-menu-item>
-        <el-menu-item index="/config-versions"><span>配置版本</span></el-menu-item>
-        <el-menu-item index="/monitor"><span>监控大盘</span></el-menu-item>
-        <el-menu-item index="/alarms"><span>告警管理</span></el-menu-item>
-        <el-menu-item index="/training"><span>实训中心</span></el-menu-item>
+        <el-menu-item-group title="工作台">
+          <el-menu-item index="/dashboard"><span>运维总览</span></el-menu-item>
+          <el-menu-item index="/topology"><span>拓扑可视化</span></el-menu-item>
+        </el-menu-item-group>
+        <el-menu-item-group title="设备与变更">
+          <el-menu-item index="/devices"><span>设备管理</span></el-menu-item>
+          <el-menu-item index="/webssh"><span>WebSSH终端</span></el-menu-item>
+          <el-menu-item index="/deploy"><span>配置下发</span></el-menu-item>
+          <el-menu-item index="/config-versions"><span>配置管理</span></el-menu-item>
+        </el-menu-item-group>
+        <el-menu-item-group title="监控与智能">
+          <el-menu-item index="/monitor"><span>监控大盘</span></el-menu-item>
+          <el-menu-item index="/alarms"><span>告警管理</span></el-menu-item>
+          <el-menu-item index="/ai"><span>AI助手</span></el-menu-item>
+          <el-menu-item index="/knowledge"><span>知识库管理</span></el-menu-item>
+          <el-menu-item index="/training"><span>实训中心</span></el-menu-item>
+        </el-menu-item-group>
         <el-sub-menu index="system">
           <template #title><span>系统管理</span></template>
           <el-menu-item index="/system/info">系统信息</el-menu-item>
@@ -68,6 +74,7 @@ const handleCommand = (cmd: string) => { if (cmd === 'logout') { localStorage.re
 .app-main { padding: 16px 18px 22px; overflow: auto; background: #0b1118; }
 :deep(.el-menu) { border-right: 0; }
 :deep(.el-menu-item), :deep(.el-sub-menu__title) { height: 44px; line-height: 44px; font-size: 12px; }
+:deep(.el-menu-item-group__title) { padding: 16px 16px 4px !important; color: #5f7487; font-size: 10px; letter-spacing: .08em; }
 :deep(.el-menu-item.is-active) { border-left: 2px solid #35c7d7; background: #122330 !important; }
 :deep(.el-menu-item:hover), :deep(.el-sub-menu__title:hover) { background: #111e29 !important; }
 @media (max-width: 760px) {
