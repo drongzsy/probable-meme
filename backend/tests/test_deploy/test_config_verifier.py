@@ -17,6 +17,14 @@ class TestNormalizeConfig:
 
 
 class TestCompareConfig:
+    def test_structured_diff_groups_added_removed_and_changed_lines(self):
+        diff = ConfigVerifier.compare("sysname R1\ninterface GE0/0/1", "sysname R2\ninterface GE0/0/1")
+        assert diff == {
+            "added": ["sysname r2"],
+            "removed": ["sysname r1"],
+            "changed": [],
+        }
+
     def test_identical(self):
         assert ConfigVerifier._compare_config("SYSNAME R1", "sysname r1") is None
 

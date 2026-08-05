@@ -8,20 +8,120 @@ from core.dependencies import get_current_user, require_role
 from core.logger import get_logger
 from modules.deploy.service import DeployService
 from modules.deploy.config_template_engine import ConfigTemplateEngine, TemplateRenderError
-from modules.deploy.models import DeployTask, DeployStatus, ChangeLevel, ConfigTemplate, ConfigVersion
+from modules.deploy.config_verifier import ConfigVerifier
+from modules.deploy.models import DeployBatch, DeployTask, DeployStatus, ChangeLevel, ConfigTemplate, ConfigVersion
 from modules.deploy.schemas import (
     DeployRequest, DeployResponse, TemplateCreate, TemplateResponse,
     ConfigVersionResponse, VerifyBatchRequest, TemplateRenderRequest,
-    TemplateValidateRequest, ConfigValidateRequest, DeployConfirmRequest,
+    TemplateValidateRequest, ConfigValidateRequest, DeployConfirmRequest, DeployBatchCreateRequest, SnapshotCaptureRequest,
 )
 from modules.deploy.vrp_validator import VRPValidator
 from modules.auth.service import AuditService
+from modules.auth.models import AuditLog
 from modules.device.models import Device
 from core.exceptions import DeviceLockError
 from modules.deploy.schemas import ExecuteResponse
 
 logger = get_logger("deploy")
 router = APIRouter(tags=["配置下发"])
+
+
+@router.post("/deploy/batches")
+async def create_deploy_batch(
+    data: DeployBatchCreateRequest,
+    db: AsyncSession = Depends(get_async_session),
+    current_user: dict = Depends(require_role("admin", "user")),
+):
+    """创建具名配置任务；每个设备配置为独立待确认执行项。"""
+    try:
+        return await DeployService.create_batch(
+            db,
+            name=data.name,
+            description=data.description,
+            source=data.source,
+            planned_at=data.planned_at,
+            items=data.items,
+            engine=data.engine,
+            operator_id=current_user["user_id"],
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+
+
+def _task_stage(task: DeployTask) -> str:
+    if task.status == DeployStatus.SUCCESS:
+        return "success"
+    if task.status in {DeployStatus.FAILED, DeployStatus.ROLLED_BACK, DeployStatus.CANCELLED}:
+        return "failed"
+    if task.status == DeployStatus.DEPLOYING:
+        return "deploying"
+    if task.status == DeployStatus.VERIFYING:
+        return "readback"
+    if task.status == DeployStatus.CONFIRMED:
+        return "waiting"
+    return "pending"
+
+
+@router.get("/deploy/batches")
+async def list_deploy_batches(
+    db: AsyncSession = Depends(get_async_session),
+    current_user: dict = Depends(get_current_user),
+):
+    batches = (await db.execute(select(DeployBatch).order_by(DeployBatch.created_at.desc()))).scalars().all()
+    return [
+        {"id": batch.id, "name": batch.name, "source": batch.source, "planned_at": batch.planned_at,
+         "created_at": batch.created_at, "operator_id": batch.operator_id}
+        for batch in batches
+    ]
+
+
+@router.get("/deploy/batches/{batch_id}")
+async def get_deploy_batch(
+    batch_id: int,
+    db: AsyncSession = Depends(get_async_session),
+    current_user: dict = Depends(get_current_user),
+):
+    batch = await db.get(DeployBatch, batch_id)
+    if not batch:
+        raise HTTPException(status_code=404, detail="任务不存在")
+    tasks = (await db.execute(
+        select(DeployTask).where(DeployTask.batch_id == batch.id).order_by(DeployTask.id)
+    )).scalars().all()
+    stages = [_task_stage(task) for task in tasks]
+    return {
+        "id": batch.id,
+        "name": batch.name,
+        "description": batch.description,
+        "source": batch.source,
+        "planned_at": batch.planned_at,
+        "created_at": batch.created_at,
+        "summary": {
+            "total": len(tasks), "pending": sum(stage == "pending" for stage in stages),
+            "running": sum(stage in {"deploying", "readback"} for stage in stages),
+            "success": sum(stage == "success" for stage in stages), "failed": sum(stage == "failed" for stage in stages),
+        },
+        "items": [
+            {
+                "id": task.id, "device_id": task.device_id, "config_content": task.config_content,
+                "status": task.status.value, "stage": _task_stage(task),
+                "links": {
+                    "change_log": f"/config-versions?tab=logs&task_id={task.id}",
+                    "snapshot": f"/config-versions?tab=snapshots&task_id={task.id}",
+                    "compare": f"/config-versions?tab=compare&task_id={task.id}",
+                },
+            }
+            for task in tasks
+        ],
+    }
+
+
+@router.get("/deploy/change-logs")
+async def list_deploy_change_logs(task_id: int | None = None, db: AsyncSession = Depends(get_async_session), current_user: dict = Depends(get_current_user)):
+    query = select(AuditLog).where(AuditLog.module == "deploy")
+    if task_id:
+        query = query.where(AuditLog.resource_id == str(task_id))
+    logs = (await db.execute(query.order_by(AuditLog.created_at.desc()))).scalars().all()
+    return [{"id": log.id, "task_id": log.resource_id, "action": log.action, "result": log.result, "created_at": log.created_at, "detail": log.detail} for log in logs]
 
 
 @router.post("/deploy", response_model=DeployResponse)
@@ -102,6 +202,14 @@ async def list_config_versions(device_id: int = None, db: AsyncSession = Depends
     return result.scalars().all()
 
 
+@router.post("/config-versions/capture")
+async def capture_config_versions(data: SnapshotCaptureRequest, db: AsyncSession = Depends(get_async_session), current_user: dict = Depends(require_role("admin", "user"))):
+    try:
+        return await DeployService.capture_snapshots(db, data.device_ids, current_user["user_id"])
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+
+
 @router.post("/config-templates", response_model=TemplateResponse)
 async def create_template(data: TemplateCreate, db: AsyncSession = Depends(get_async_session), current_user: dict = Depends(get_current_user)):
     """创建配置模板"""
@@ -138,6 +246,7 @@ async def compare_versions(version1: int, version2: int, db: AsyncSession = Depe
     if not v1 or not v2:
         raise HTTPException(status_code=404, detail="版本不存在")
     return {
+        "diff": ConfigVerifier.compare(v1.config_snapshot, v2.config_snapshot),
         "version1": {
             "id": v1.id,
             "version_number": v1.version_number,

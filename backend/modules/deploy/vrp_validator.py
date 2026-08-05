@@ -17,7 +17,6 @@ VRP_COMMAND_REGISTRY = {
 HIGH_RISK_COMMANDS = [
     r"^reset\s+", r"^delete\s+", r"^format\s+", r"^reboot\b", r"^save\b",
     r"^shutdown\b", r"^clear\s+configuration", r"^undo\s+(sysname|interface|ip\s+address|route|ospf|bgp)\b",
-    r"^(aaa|local-user|user-interface|stelnet|ssh)\b",
 ]
 
 
@@ -59,18 +58,20 @@ class VRPValidator:
         return results
 
     def assess(self, config_text: str, device_model: str) -> dict:
-        """返回配置预览、风险等级和阶段4A下发准入结论。"""
+        """返回模拟器配置预检结果；真实执行仍由任务确认链路控制。"""
         details = self.validate(config_text, device_model)
         for detail in details:
             detail["risk_level"] = self._risk_level(detail)
 
-        errors = [detail["message"] for detail in details if not detail["passed"]]
-        risk_levels = {detail["risk_level"] for detail in details}
-        requires_confirmation = bool(risk_levels & {"warning", "dangerous"})
+        errors = [
+            detail["message"] if not detail["passed"] else f"不允许作为配置任务执行: {detail['command']}"
+            for detail in details
+            if not detail["passed"] or detail["risk_level"] == "blocked"
+        ]
         return {
             "valid": not errors,
-            "deploy_allowed": not errors and not requires_confirmation,
-            "requires_confirmation": requires_confirmation,
+            "deploy_allowed": not errors,
+            "requires_confirmation": False,
             "config_preview": config_text,
             "details": details,
             "errors": errors,
@@ -88,10 +89,12 @@ class VRPValidator:
         return "safe"
 
     def _check_command_exists(self, line: str) -> dict:
+        if line.lower() == "display" or line.lower().startswith(("display ", "dis ")):
+            return {"level": "L1", "command": line, "passed": False, "message": "展示命令不能作为配置下发"}
         cmd_key = self._find_command_key(line)
         if cmd_key and cmd_key in self.command_registry:
             return {"level": "L1", "command": line, "passed": True, "message": f"命令已注册: {cmd_key}"}
-        return {"level": "L1", "command": line, "passed": False, "message": f"命令未注册: {line.split()[0] if line.split() else ''}"}
+        return {"level": "L1", "command": line, "passed": True, "message": "未注册命令交由模拟器设备校验"}
 
     def _check_view_match(self, line: str, current_view: str) -> dict:
         cmd_key = self._find_command_key(line)

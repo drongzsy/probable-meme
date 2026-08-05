@@ -6,7 +6,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from core.config import get_settings
 from core.logger import get_logger
-from modules.deploy.models import DeployTask, DeployStatus, ChangeLevel, ConfigTemplate, ConfigVersion, DeviceWriteLock
+from modules.deploy.models import DeployBatch, DeployTask, DeployStatus, ChangeLevel, ConfigTemplate, ConfigVersion, DeviceWriteLock
 from modules.auth.service import AuditService
 from modules.deploy.vrp_validator import VRPValidator
 from modules.deploy.config_verifier import ConfigVerifier
@@ -17,6 +17,80 @@ logger = get_logger("deploy")
 
 
 class DeployService:
+    @staticmethod
+    async def capture_snapshots(db: AsyncSession, device_ids: list[int], operator_id: int) -> list[dict]:
+        """只读采集运行配置并保存为快照。"""
+        from engines.netmiko_exec import NetmikoExecutor
+        snapshots = []
+        for device_id in device_ids:
+            device = await db.get(Device, device_id)
+            if not device:
+                raise ValueError(f"设备不存在: {device_id}")
+            credentials = await DeviceService.get_device_credentials(device)
+            executor = NetmikoExecutor(device.mgmt_ip, credentials["username"], credentials["password"], timeout=get_settings().ssh_connect_timeout)
+            try:
+                await executor.connect()
+                config = await executor.send_command("display current-configuration")
+            finally:
+                await executor.disconnect()
+            version = ConfigVersion(device_id=device.id, version_number=await DeployService._next_version_number(db, device.id), config_snapshot=config, source="manual", change_description="manual running-config", created_by=operator_id)
+            db.add(version); await db.flush()
+            snapshots.append({"device_id": device.id, "version_id": version.id, "source": version.source})
+        await db.commit()
+        return snapshots
+    @staticmethod
+    async def create_batch(
+        db: AsyncSession,
+        *,
+        name: str,
+        description: str | None,
+        source: str,
+        planned_at,
+        items: list,
+        engine: str,
+        operator_id: int,
+    ) -> dict:
+        """创建具名父任务和每设备独立执行项，不连接或操作设备。"""
+        devices: dict[int, Device] = {}
+        validator = VRPValidator()
+        for item in items:
+            device = await db.get(Device, item.device_id)
+            if not device:
+                raise ValueError(f"设备不存在: {item.device_id}")
+            if device.status != DeviceStatus.ONLINE:
+                raise ValueError(f"设备 {device.hostname} 状态为 {device.status.value}，不允许下发")
+            report = validator.assess(item.config_content, device.model or "unknown")
+            if not report["valid"]:
+                raise ValueError(f"设备 {device.hostname} 配置被阻断: {report['errors']}")
+            devices[item.device_id] = device
+
+        batch = DeployBatch(
+            name=name, description=description, source=source, planned_at=planned_at, operator_id=operator_id,
+        )
+        db.add(batch)
+        await db.flush()
+        transaction_id = str(uuid.uuid4())[:12]
+        results = []
+        for item in items:
+            task = DeployTask(
+                batch_id=batch.id, transaction_id=transaction_id, device_id=item.device_id,
+                config_content=item.config_content, template_id=item.template_id,
+                status=DeployStatus.AWAITING_CONFIRMATION, engine=engine,
+                change_level=ChangeLevel.DAILY, operator_id=operator_id,
+            )
+            db.add(task)
+            await db.flush()
+            await AuditService.log(
+                db, operator_id, "", "deploy", "deploy_task_created", "deploy_task", str(task.id),
+                {"task_id": task.id, "device_id": task.device_id, "batch_id": batch.id, "result": "pending"},
+            )
+            results.append({
+                "id": task.id, "device_id": task.device_id, "hostname": devices[task.device_id].hostname,
+                "config_content": task.config_content, "status": task.status.value,
+            })
+        await db.commit()
+        return {"id": batch.id, "name": batch.name, "source": batch.source, "items": results}
+
     @staticmethod
     async def _is_authorized_stage4_target(db: AsyncSession, device: Device | None) -> bool:
         """真实设备动作只允许用户授权的v3基线中的S-3。"""
@@ -110,7 +184,7 @@ class DeployService:
             raise PermissionError("无权确认此任务")
         device = await db.get(Device, task.device_id)
         report = VRPValidator().assess(task.config_content, device.model or "unknown")
-        requires_risk_confirm = report["requires_confirmation"] or task.change_level == ChangeLevel.HIGH_RISK
+        requires_risk_confirm = report["requires_confirmation"]
         if task.confirmed_at is None:
             task.confirmed_by = user["user_id"]
             task.confirmed_at = datetime.utcnow()

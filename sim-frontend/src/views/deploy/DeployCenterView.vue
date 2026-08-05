@@ -2,19 +2,15 @@
   <div class="deploy-center">
     <el-tabs v-model="activeTab">
       <!-- 配置下发 -->
-      <el-tab-pane label="配置下发" name="deploy">
+      <el-tab-pane label="新建任务" name="deploy">
         <el-form :model="deployForm" label-width="100px" style="max-width: 800px">
+          <el-form-item label="任务名称">
+            <el-input v-model="deployForm.name" placeholder="输入本次配置任务名称" />
+          </el-form-item>
           <el-form-item label="目标设备">
             <el-select v-model="deployForm.device_ids" multiple placeholder="选择设备" style="width: 100%">
               <el-option v-for="device in devices" :key="device.id" :label="device.hostname" :value="device.id" />
             </el-select>
-          </el-form-item>
-          <el-form-item label="变更级别">
-            <el-radio-group v-model="deployForm.change_level">
-              <el-radio label="daily">日常变更</el-radio>
-              <el-radio label="emergency">紧急变更</el-radio>
-              <el-radio label="high_risk">高危变更</el-radio>
-            </el-radio-group>
           </el-form-item>
           <el-form-item label="下发引擎">
             <el-radio-group v-model="deployForm.engine">
@@ -26,33 +22,22 @@
             <el-input v-model="deployForm.config_content" type="textarea" :rows="15" placeholder="输入VRP配置命令..." />
           </el-form-item>
           <el-form-item>
-            <el-button type="primary" @click="handleDeploy" :loading="deploying">下发配置</el-button>
+            <el-button type="primary" @click="handleDeploy" :loading="deploying">创建任务</el-button>
             <el-button @click="handleValidate">校验配置</el-button>
           </el-form-item>
         </el-form>
       </el-tab-pane>
 
       <!-- 下发任务列表 -->
-      <el-tab-pane label="下发任务" name="tasks">
+      <el-tab-pane label="任务管理" name="tasks">
         <el-table :data="tasks" v-loading="tasksLoading" stripe>
-          <el-table-column prop="transaction_id" label="事务ID" width="120" />
-          <el-table-column prop="device_id" label="设备ID" width="80" />
-          <el-table-column prop="status" label="状态" width="100">
-            <template #default="{ row }">
-              <el-tag :type="getStatusType(row.status)">{{ row.status }}</el-tag>
-            </template>
-          </el-table-column>
-          <el-table-column prop="engine" label="引擎" width="80" />
-          <el-table-column prop="change_level" label="变更级别" width="100" />
-          <el-table-column prop="error_message" label="错误信息" show-overflow-tooltip />
+          <el-table-column prop="name" label="任务名称" />
+          <el-table-column prop="source" label="来源" width="100" />
+          <el-table-column prop="planned_at" label="计划日期" width="180" />
           <el-table-column prop="created_at" label="创建时间" width="180" />
-          <el-table-column label="操作" width="180">
+          <el-table-column label="操作" width="100">
             <template #default="{ row }">
               <el-button type="primary" link @click="handleViewDetail(row)">详情</el-button>
-              <el-button v-if="row.status === 'awaiting_confirmation'" type="warning" link @click="handleTaskConfirmation(row)">确认</el-button>
-              <el-button v-if="row.status === 'awaiting_confirmation' && row.change_level === 'high_risk'" type="danger" link @click="handleTaskConfirmation(row, true)">二次确认</el-button>
-              <el-button v-if="row.status === 'confirmed'" type="success" link @click="handleSimulatedExecution(row)">执行模拟</el-button>
-              <el-button v-if="row.status === 'deploying'" type="primary" link @click="handleVerification(row)">验证报告</el-button>
             </template>
           </el-table-column>
         </el-table>
@@ -75,31 +60,33 @@
           </el-table-column>
         </el-table>
       </el-tab-pane>
+
+      <el-tab-pane label="AI配置助手" name="ai">
+        <el-form label-width="100px" style="max-width: 800px">
+          <el-form-item label="需求描述"><el-input v-model="aiRequirement" type="textarea" :rows="5" placeholder="描述需要完成的多设备配置目标" /></el-form-item>
+          <el-form-item label="目标设备"><el-select v-model="aiDeviceIds" multiple style="width: 100%"><el-option v-for="device in devices" :key="device.id" :label="device.hostname" :value="device.id" /></el-select></el-form-item>
+          <el-form-item><el-button type="primary" :loading="aiLoading" @click="handleGenerateAiPlan">生成配置方案</el-button></el-form-item>
+        </el-form>
+        <div v-if="aiPlan">
+          <p v-for="warning in aiPlan.warnings" :key="warning" style="color: #d97706">{{ warning }}</p>
+          <el-card v-for="item in aiPlan.items" :key="item.device_id" style="margin: 8px 0">
+            <template #header>{{ devices.find(device => device.id === item.device_id)?.hostname || item.device_id }}</template>
+            <el-input v-model="item.config_content" type="textarea" :rows="8" />
+          </el-card>
+          <el-button type="success" @click="handleCreateAiBatch">创建待确认下发任务</el-button>
+        </div>
+      </el-tab-pane>
     </el-tabs>
 
     <!-- 任务详情对话框 -->
     <el-dialog v-model="detailDialogVisible" title="任务详情" width="800px">
-      <el-descriptions :column="2" border>
-        <el-descriptions-item label="事务ID">{{ currentTask?.transaction_id }}</el-descriptions-item>
-        <el-descriptions-item label="状态">
-          <el-tag :type="getStatusType(currentTask?.status)">{{ currentTask?.status }}</el-tag>
-        </el-descriptions-item>
-        <el-descriptions-item label="设备ID">{{ currentTask?.device_id }}</el-descriptions-item>
-        <el-descriptions-item label="引擎">{{ currentTask?.engine }}</el-descriptions-item>
-        <el-descriptions-item label="变更级别">{{ currentTask?.change_level }}</el-descriptions-item>
-        <el-descriptions-item label="已验证">{{ currentTask?.verified ? '是' : '否' }}</el-descriptions-item>
-      </el-descriptions>
-      <div style="margin-top: 16px">
-        <h4>配置内容</h4>
-        <pre style="background: #f5f5f5; padding: 12px; border-radius: 4px; max-height: 200px; overflow-y: auto">{{ currentTask?.config_content }}</pre>
-      </div>
-      <div v-if="currentTask?.result_output" style="margin-top: 16px">
-        <h4>执行结果</h4>
-        <pre style="background: #f5f5f5; padding: 12px; border-radius: 4px; max-height: 200px; overflow-y: auto">{{ currentTask?.result_output }}</pre>
-      </div>
-      <div v-if="currentTask?.verify_diff" style="margin-top: 16px">
-        <h4>验证差异</h4>
-        <pre style="background: #f5f5f5; padding: 12px; border-radius: 4px; max-height: 200px; overflow-y: auto">{{ currentTask?.verify_diff }}</pre>
+      <el-descriptions :column="2" border><el-descriptions-item label="任务名称">{{ currentTask?.name }}</el-descriptions-item><el-descriptions-item label="来源">{{ currentTask?.source }}</el-descriptions-item></el-descriptions>
+      <div v-for="item in currentTask?.items || []" :key="item.id" style="margin-top: 16px">
+        <h4>设备 {{ item.device_id }} · {{ item.stage }}</h4>
+        <pre style="background: #f5f5f5; padding: 12px; border-radius: 4px; max-height: 200px; overflow-y: auto">{{ item.config_content }}</pre>
+        <el-button v-if="item.status === 'awaiting_confirmation'" type="warning" link @click="handleTaskConfirmation(item)">确认</el-button>
+        <el-button v-if="item.status === 'confirmed'" type="success" link @click="handleSimulatedExecution(item)">执行模拟</el-button>
+        <el-button v-if="item.status === 'deploying'" type="primary" link @click="handleVerification(item)">验证报告</el-button>
       </div>
     </el-dialog>
 
@@ -150,7 +137,8 @@
 import { ref, onMounted } from 'vue'
 import { ElMessage } from 'element-plus/es/components/message/index'
 import request from '../../api/request'
-import { confirmDeployTask, executeDeployTask, renderTemplate, verifyDeployTask } from '../../api/deploy'
+import { confirmDeployTask, createDeployBatch, executeDeployTask, getDeployBatch, getDeployBatches, renderTemplate, verifyDeployTask } from '../../api/deploy'
+import { generateConfigPlan } from '../../api/ai'
 
 const activeTab = ref('deploy')
 const deploying = ref(false)
@@ -163,14 +151,18 @@ const previewContent = ref('')
 const previewVariables = ref('')
 const verificationVisible = ref(false)
 const verificationReport = ref<any>(null)
+const aiRequirement = ref('')
+const aiDeviceIds = ref<number[]>([])
+const aiLoading = ref(false)
+const aiPlan = ref<any>(null)
 
 // 设备列表
 const devices = ref<any[]>([])
 
 // 下发表单
 const deployForm = ref({
+  name: '',
   device_ids: [] as number[],
-  change_level: 'daily',
   engine: 'netmiko',
   config_content: ''
 })
@@ -203,7 +195,7 @@ const loadDevices = async () => {
 const loadTasks = async () => {
   tasksLoading.value = true
   try {
-    const res: any = await request.get('/deploy/tasks')
+    const res: any = await getDeployBatches()
     tasks.value = res || []
   } catch {
     tasks.value = []
@@ -237,8 +229,12 @@ const handleDeploy = async () => {
   }
   deploying.value = true
   try {
-    const res = await request.post('/deploy', deployForm.value)
-    ElMessage.success('下发任务已创建')
+    await createDeployBatch({
+      name: deployForm.value.name.trim() || `配置任务 ${new Date().toLocaleString()}`,
+      source: 'manual', engine: deployForm.value.engine,
+      items: deployForm.value.device_ids.map(device_id => ({ device_id, config_content: deployForm.value.config_content })),
+    })
+    ElMessage.success('配置任务已创建，请在任务管理中确认后执行')
     loadTasks()
     activeTab.value = 'tasks'
   } catch (error: any) {
@@ -246,6 +242,23 @@ const handleDeploy = async () => {
   } finally {
     deploying.value = false
   }
+}
+
+const handleGenerateAiPlan = async () => {
+  if (!aiRequirement.value.trim() || !aiDeviceIds.value.length) return ElMessage.warning('请输入需求并选择设备')
+  aiLoading.value = true
+  try {
+    aiPlan.value = await generateConfigPlan({ natural_language: aiRequirement.value, devices: devices.value.filter(device => aiDeviceIds.value.includes(device.id)).map(device => ({ device_id: device.id, hostname: device.hostname, role: device.network_role || 'unknown' })) })
+  } catch (error: any) { ElMessage.error(error.response?.data?.detail || '配置方案生成失败') } finally { aiLoading.value = false }
+}
+
+const handleCreateAiBatch = async () => {
+  if (!aiPlan.value?.items?.length) return
+  try {
+    await createDeployBatch({ name: `AI配置任务 ${new Date().toLocaleString()}`, source: 'ai', items: aiPlan.value.items })
+    ElMessage.success('AI方案已创建为待确认任务')
+    activeTab.value = 'tasks'; loadTasks()
+  } catch (error: any) { ElMessage.error(error.response?.data?.detail || '创建任务失败') }
 }
 
 // 校验配置
@@ -271,7 +284,7 @@ const handleValidate = async () => {
 // 查看任务详情
 const handleViewDetail = async (task: any) => {
   try {
-    const res: any = await request.get(`/deploy/tasks/${task.id}`)
+    const res: any = await getDeployBatch(task.id)
     currentTask.value = res
     detailDialogVisible.value = true
   } catch {

@@ -9,11 +9,30 @@ export const createDeploy = (data: {
   engine?: string
 }) => request.post('/deploy', data)
 
+export type DeployBatchItem = {
+  device_id: number
+  config_content: string
+  template_id?: number
+}
+
+export const createDeployBatch = (data: {
+  name: string
+  description?: string
+  source?: 'manual' | 'template' | 'ai'
+  planned_at?: string
+  engine?: string
+  items: DeployBatchItem[]
+}) => request.post('/deploy/batches', data)
+
+export const getDeployBatches = () => request.get('/deploy/batches')
+
+export const getDeployBatch = (batchId: number) => request.get(`/deploy/batches/${batchId}`)
+
 export const getDeployTasks = (params?: { status?: string }) =>
   request.get('/deploy/tasks', { params })
 
 export const getDeployTask = (taskId: number) =>
-  request.get(`/deploy/tasks/${taskId}`)
+  request.get<any, any>(`/deploy/tasks/${taskId}`)
 
 export const validateConfig = (data: { config_content: string }) =>
   request.post('/deploy/validate', data)
@@ -42,12 +61,17 @@ export const executeDeployTask = (taskId: number) =>
 export const verifyDeployTask = (taskId: number) =>
   request.post(`/deploy/tasks/${taskId}/verify`)
 
-// 配置版本
+// 配置管理
 export const getConfigVersions = (params?: { device_id?: number }) =>
   request.get('/config-versions', { params })
+
+export const captureConfigVersions = (device_ids: number[]) => request.post<any[], any[]>('/config-versions/capture', { device_ids })
 
 export const compareVersions = (version1: number, version2: number) =>
   request.get('/config-versions/compare', { params: { version1, version2 } })
 
 export const rollbackVersion = (versionId: number) =>
   request.post(`/config-versions/${versionId}/rollback`)
+
+export const getDeployChangeLogs = (params?: { task_id?: number }) =>
+  request.get<any[], any[]>('/deploy/change-logs', { params })

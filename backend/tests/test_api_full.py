@@ -418,7 +418,7 @@ class TestTopology:
 # ═══════════════════════════════════════════════════════════════════
 
 class TestDeploy:
-    async def _create_pending_task(self, client, test_session_factory, config_content):
+    async def _create_pending_task(self, client, test_session_factory, config_content, change_level="daily"):
         from uuid import uuid4
         token = await _setup_admin_user(test_session_factory)
         suffix = uuid4().hex[:8]
@@ -429,18 +429,103 @@ class TestDeploy:
         }, headers=auth_header(token))
         device_id = device.json()["id"]
         await client.put(f"/api/v1/devices/{device_id}/status", params={"status": "online"}, headers=auth_header(token))
-        created = await client.post("/api/v1/deploy", json={"device_ids": [device_id], "config_content": config_content}, headers=auth_header(token))
+        created = await client.post("/api/v1/deploy", json={"device_ids": [device_id], "config_content": config_content, "change_level": change_level}, headers=auth_header(token))
         return token, created.json()["details"][0]["task_id"]
 
     @pytest.mark.asyncio
-    async def test_high_risk_task_requires_second_confirmation_before_lock(self, client, test_session_factory):
-        token, task_id = await self._create_pending_task(client, test_session_factory, "sysname ConfirmRouter")
-        first = await client.post(f"/api/v1/deploy/tasks/{task_id}/confirm", json={"risk_confirm": False}, headers=auth_header(token))
-        assert first.status_code == 200
-        assert first.json()["status"] == "awaiting_confirmation"
-        second = await client.post(f"/api/v1/deploy/tasks/{task_id}/confirm", json={"risk_confirm": True}, headers=auth_header(token))
-        assert second.status_code == 200
-        assert second.json()["status"] == "confirmed"
+    async def test_create_named_batch_creates_one_item_per_device(self, client, test_session_factory):
+        """具名任务将不同设备脚本保存为独立执行项。"""
+        from uuid import uuid4
+
+        token = await _setup_admin_user(test_session_factory)
+        suffix = uuid4().hex[:8]
+        topology = await client.post(
+            "/api/v1/topologies", json={"name": f"批任务拓扑{suffix}"}, headers=auth_header(token)
+        )
+        device_ids = []
+        for index in (1, 2):
+            device = await client.post(
+                "/api/v1/devices",
+                json={
+                    "hostname": f"BatchRouter{index}{suffix}",
+                    "mgmt_ip": f"10.8.{int(suffix[:2], 16)}.{index}",
+                    "device_type": "router",
+                    "topology_id": topology.json()["id"],
+                },
+                headers=auth_header(token),
+            )
+            device_id = device.json()["id"]
+            device_ids.append(device_id)
+            await client.put(
+                f"/api/v1/devices/{device_id}/status", params={"status": "online"}, headers=auth_header(token)
+            )
+
+        response = await client.post(
+            "/api/v1/deploy/batches",
+            headers=auth_header(token),
+            json={
+                "name": "ISIS lab",
+                "source": "manual",
+                "items": [
+                    {"device_id": device_ids[0], "config_content": "isis 1"},
+                    {"device_id": device_ids[1], "config_content": "isis 2"},
+                ],
+            },
+        )
+        assert response.status_code == 200
+        body = response.json()
+        assert body["name"] == "ISIS lab"
+        assert {item["device_id"] for item in body["items"]} == set(device_ids)
+        assert {item["config_content"] for item in body["items"]} == {"isis 1", "isis 2"}
+
+    @pytest.mark.asyncio
+    async def test_batch_detail_aggregates_item_status_and_links(self, client, test_session_factory):
+        """任务管理可按父任务查看子项状态和追溯链接。"""
+        from sqlalchemy import select
+        token = await _setup_admin_user(test_session_factory)
+        from modules.auth.models import User
+        from modules.deploy.models import DeployBatch, DeployStatus, DeployTask
+        from modules.device.models import Device, DeviceType
+        topology = await client.post(
+            "/api/v1/topologies", json={"name": "任务详情拓扑"}, headers=auth_header(token)
+        )
+
+        async with test_session_factory() as db:
+            user = (await db.execute(select(User).where(User.username == "admin"))).scalar_one()
+            device = Device(
+                hostname="DetailRouter", mgmt_ip="10.7.1.1", device_type=DeviceType.ROUTER,
+                topology_id=topology.json()["id"],
+            )
+            db.add(device)
+            await db.flush()
+            batch = DeployBatch(name="Detail batch", source="manual", operator_id=user.id)
+            db.add(batch)
+            await db.flush()
+            task = DeployTask(
+                batch_id=batch.id, device_id=device.id, config_content="sysname Detail",
+                status=DeployStatus.SUCCESS, operator_id=user.id,
+            )
+            db.add(task)
+            await db.commit()
+            batch_id = batch.id
+
+        response = await client.get(f"/api/v1/deploy/batches/{batch_id}", headers=auth_header(token))
+        assert response.status_code == 200
+        body = response.json()
+        assert body["summary"] == {"total": 1, "pending": 0, "running": 0, "success": 1, "failed": 0}
+        assert body["items"][0]["stage"] == "success"
+        assert body["items"][0]["links"]["change_log"].endswith(f"task_id={body['items'][0]['id']}")
+
+    @pytest.mark.asyncio
+    async def test_task_needs_one_confirmation_even_with_legacy_change_level(self, client, test_session_factory):
+        token, task_id = await self._create_pending_task(
+            client, test_session_factory, "sysname ConfirmRouter", change_level="high_risk"
+        )
+        confirmed = await client.post(
+            f"/api/v1/deploy/tasks/{task_id}/confirm", json={"risk_confirm": False}, headers=auth_header(token)
+        )
+        assert confirmed.status_code == 200
+        assert confirmed.json()["status"] == "confirmed"
 
     @pytest.mark.asyncio
     async def test_second_task_for_locked_device_returns_409(self, client, test_session_factory):
@@ -535,8 +620,8 @@ class TestDeploy:
         assert "valid" in data
         assert "errors" in data
         assert "details" in data
-        assert data["requires_confirmation"] is True
-        assert data["deploy_allowed"] is False
+        assert data["requires_confirmation"] is False
+        assert data["deploy_allowed"] is True
         assert data["config_preview"] == "interface GigabitEthernet0/0/1\nip address 192.168.1.1 255.255.255.0"
 
     @pytest.mark.asyncio

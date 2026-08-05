@@ -25,6 +25,18 @@ class ChangeLevel(str, enum.Enum):
     HIGH_RISK = "high_risk"
 
 
+class DeployBatch(Base):
+    __tablename__ = "deploy_batch"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    name = Column(String(128), nullable=False)
+    description = Column(Text, nullable=True)
+    source = Column(String(32), nullable=False, default="manual")
+    planned_at = Column(DateTime, nullable=True)
+    operator_id = Column(Integer, ForeignKey("user.id"), nullable=False)
+    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc), nullable=False)
+
+
 class DeployTask(Base):
     __tablename__ = "deploy_task"
     __table_args__ = (
@@ -34,6 +46,7 @@ class DeployTask(Base):
     )
 
     id = Column(Integer, primary_key=True, autoincrement=True)
+    batch_id = Column(Integer, ForeignKey("deploy_batch.id"), nullable=True, index=True)
     transaction_id = Column(String(64), nullable=True, index=True)
     device_id = Column(Integer, ForeignKey("device.id"), nullable=False)
     template_id = Column(Integer, ForeignKey("config_template.id"), nullable=True)
@@ -60,6 +73,7 @@ class DeployTask(Base):
     updated_at = Column(DateTime, default=lambda: datetime.now(timezone.utc), onupdate=lambda: datetime.now(timezone.utc))
 
     device = relationship("Device", back_populates="deploy_tasks")
+    batch = relationship("DeployBatch")
     template = relationship("ConfigTemplate")
     operator = relationship("User", foreign_keys=[operator_id])
 
@@ -98,6 +112,7 @@ class ConfigVersion(Base):
     deploy_task_id = Column(Integer, ForeignKey("deploy_task.id"), nullable=True)
     version_number = Column(Integer, nullable=False)
     config_snapshot = Column(Text, nullable=False)
+    source = Column(String(32), nullable=False, default="post_readback")
     change_description = Column(Text, nullable=True)
     created_by = Column(Integer, ForeignKey("user.id"), nullable=False)
     created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))

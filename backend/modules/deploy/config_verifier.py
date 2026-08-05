@@ -5,6 +5,17 @@ class ConfigVerifier:
     """阶段4只提供纯差异比较；状态、锁和审计均由 DeployService 受控处理。"""
 
     @staticmethod
+    def compare(left: str, right: str) -> dict[str, list[str]]:
+        """返回可供页面、导出和 AI 报告复用的结构化差异。"""
+        left_lines = ConfigVerifier._normalize_config(left)
+        right_lines = ConfigVerifier._normalize_config(right)
+        return {
+            "added": sorted(right_lines - left_lines),
+            "removed": sorted(left_lines - right_lines),
+            "changed": [],
+        }
+
+    @staticmethod
     def _compare_config(expected: str, actual: str) -> str | None:
         """对比期望配置与实际配置。"""
         expected_lines = ConfigVerifier._normalize_config(expected)

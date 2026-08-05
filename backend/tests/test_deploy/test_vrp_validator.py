@@ -16,10 +16,10 @@ class TestVRPValidator:
         l1 = [r for r in results if r["level"] == "L1"]
         assert l1[0]["passed"] is True
 
-    def test_l1_unregistered_command_fails(self):
+    def test_l1_unregistered_command_is_not_blocked_in_simulator(self):
         results = self.validator.validate("unknown_cmd foo bar", "NE40E")
         l1 = [r for r in results if r["level"] == "L1"]
-        assert l1[0]["passed"] is False
+        assert l1[0]["passed"] is True
 
     def test_l1_blank_lines_skipped(self):
         results = self.validator.validate("", "NE40E")
@@ -172,12 +172,11 @@ class TestVRPValidator:
         failures = [r for r in results if not r["passed"]]
         assert failures == []
 
-    def test_partial_failure_stops_at_failed_level(self):
-        # unregistered command should only produce L1, no L2/L3/L4
+    def test_unregistered_command_still_has_a_precheck_result(self):
         results = self.validator.validate("foobar baz", "NE40E")
         levels = [r["level"] for r in results]
         assert "L1" in levels
-        assert "L2" not in levels
+        assert all(result["passed"] for result in results)
 
     def test_validate_returns_list_of_dicts(self):
         results = self.validator.validate("sysname R1", "NE40E")
@@ -197,21 +196,29 @@ class TestVRPValidator:
         )
         assert all(result["passed"] for result in results)
 
-    def test_unknown_command_is_blocked(self):
+    def test_display_command_is_blocked_from_config_payload(self):
         report = self.validator.assess("display current-configuration", "NE40E")
         assert report["deploy_allowed"] is False
         assert report["details"][0]["risk_level"] == "blocked"
+
+    def test_simulator_allows_aaa_and_local_user_config(self):
+        report = self.validator.assess(
+            "aaa\nlocal-user demo password irreversible-cipher placeholder",
+            "unknown",
+        )
+        assert report["valid"] is True
+        assert not any("命令未注册" in error for error in report["errors"])
 
     def test_forbidden_command_is_blocked(self):
         report = self.validator.assess("reboot", "NE40E")
         assert report["deploy_allowed"] is False
         assert report["details"][0]["risk_level"] == "blocked"
 
-    def test_ip_address_requires_confirmation(self):
+    def test_valid_configuration_is_allowed_without_risk_classification(self):
         report = self.validator.assess(
             "interface LoopBack0\nip address 10.0.0.1 255.255.255.255",
             "NE40E",
         )
         assert report["valid"] is True
-        assert report["requires_confirmation"] is True
-        assert report["deploy_allowed"] is False
+        assert report["requires_confirmation"] is False
+        assert report["deploy_allowed"] is True
